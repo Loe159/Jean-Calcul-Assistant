@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.confirm
 
 import android.app.KeyguardManager
+import android.content.Intent
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Bundle
@@ -8,6 +9,8 @@ import android.os.CancellationSignal
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -36,11 +39,18 @@ class ActionConfirmationActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-        requestId = ActionConfirmation.requestId(intent)
-        request = requestId?.let { ActionConfirmation.current()?.requestFor(it) }
-        if (request == null) {
+        if (!bind(intent)) {
             finish()
             return
+        }
+        lifecycleScope.launch {
+            // The request ended (timeout, run over): close instead of leaving a popup nobody listens to.
+            ActionConfirmation.current()?.active?.collect { active ->
+                if (active == null) {
+                    answered = true
+                    finish()
+                }
+            }
         }
         setContent {
             AgentAppTheme(appearance = AppearanceSettings(), applyInterfaceScale = false) {
@@ -55,6 +65,22 @@ class ActionConfirmationActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** A new request reuses this singleTask instance: forget the previous one and show the new one. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        biometricCancel?.cancel()
+        verifying = false
+        if (!bind(intent)) finish()
+    }
+
+    private fun bind(intent: Intent): Boolean {
+        requestId = ActionConfirmation.requestId(intent)
+        request = requestId?.let { ActionConfirmation.current()?.requestFor(it) }
+        answered = request == null
+        return request != null
     }
 
     private fun accept() {

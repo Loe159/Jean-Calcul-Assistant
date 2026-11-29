@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.confirm
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 
@@ -21,11 +22,15 @@ internal object ActionConfirmation {
 
     fun requestId(intent: Intent): String? = intent.getStringExtra(EXTRA_REQUEST_ID)
 
-    private fun open(context: Context, requestId: String): Boolean = runCatching {
-        context.startActivity(
-            Intent(context, ActionConfirmationActivity::class.java)
-                .putExtra(EXTRA_REQUEST_ID, requestId)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
-        )
-    }.isSuccess
+    private fun open(context: Context, requestId: String): Boolean {
+        // A locked phone cannot show the popup to its owner: refuse instead of waiting out the timeout.
+        if (context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) return false
+        return runCatching {
+            context.startActivity(
+                Intent(context, ActionConfirmationActivity::class.java)
+                    .putExtra(EXTRA_REQUEST_ID, requestId)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
+            )
+        }.isSuccess
+    }
 }

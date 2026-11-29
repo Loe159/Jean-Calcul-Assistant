@@ -9,7 +9,7 @@ que de la fenêtre (`ActionConfirmationBroker.resolve`).
 | Niveau | Fenêtre | Actions |
 | --- | --- | --- |
 | Aucun | aucune | bascules réversibles (lampe, luminosité, mise en veille, son, ne pas déranger), lectures, outils d'interface, terminal |
-| Bas | « Accepter » / « Refuser » | création ou modification d'agenda, d'alarme, de note ; `set_setting`, `set_device_state`, `set_hotspot` ; `app_state_control` `unfreeze` |
+| Bas | « Accepter » / « Refuser » | création ou modification d'agenda, d'alarme (y compris `set_alarm`), de note ; `set_setting`, `set_device_state`, `set_hotspot` ; `app_state_control` `unfreeze` |
 | Haut | « Accepter » + empreinte (`BiometricPrompt`, repli code de l'appareil) | suppression d'agenda, d'alarme, de note ; `app_state_control` `force_stop` / `freeze` ; écritures Majordome à haut risque |
 
 La classification est dans `SensitiveActionPolicy` (pure, testée). Aucun outil dédié à l'envoi de message n'existe ;
@@ -23,6 +23,7 @@ les taps dans une application de messagerie ne sont pas filtrés.
 - Majordome : voir `MAJORDOME.md` (section Approbation).
 - Une seule demande à la fois ; délai de 60 s, puis refus. Téléphone verrouillé ou fenêtre impossible à ouvrir
   (par ex. Android Auto) : l'action est refusée, jamais approuvée par défaut.
+- Arrêter l'exécution pendant que la fenêtre est ouverte annule l'action même si l'utilisateur accepte ensuite.
 - La fenêtre est `FLAG_SECURE`, non exportée, hors récents ; fermer la fenêtre vaut refus.
 
 ## Vérification

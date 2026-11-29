@@ -77,5 +77,27 @@ class ActionConfirmationBrokerTest {
         second.join(2_000)
     }
 
+    @Test
+    fun activeIdFollowsTheWaitingRequest() {
+        val seen = mutableListOf<String?>()
+        lateinit var broker: ActionConfirmationBroker
+        broker = ActionConfirmationBroker(timeoutMs = 2_000, newId = { "r1" }) { id ->
+            seen += broker.active.value
+            Thread { broker.resolve(id, ConfirmationDecision.APPROVED) }.start()
+            true
+        }
+        assertNull(broker.active.value)
+        broker.confirm(request)
+        assertEquals(listOf<String?>("r1"), seen)
+        assertNull(broker.active.value)
+    }
+
+    @Test
+    fun activeIdIsClearedWhenTheRequestTimesOut() {
+        val broker = ActionConfirmationBroker(timeoutMs = 30, newId = { "r2" }) { true }
+        assertEquals(ConfirmationDecision.TIMED_OUT, broker.confirm(request))
+        assertNull(broker.active.value)
+    }
+
     private lateinit var brokerRef: ActionConfirmationBroker
 }

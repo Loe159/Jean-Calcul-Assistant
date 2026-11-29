@@ -14,6 +14,7 @@ internal object SensitiveActionPolicy {
         "create_calendar_events",
         "update_calendar_event",
         "update_alarm_time",
+        "set_alarm",
         "set_alarm_enabled",
         "create_note",
         "set_setting",
@@ -66,6 +67,7 @@ internal object SensitiveActionPolicy {
         "create_calendar_events" -> "Créer ${args.optJSONArray("events")?.length() ?: 0} événements dans l'agenda"
         "update_calendar_event" -> "Modifier l'événement ${args.label("event_id")}"
         "update_alarm_time" -> "Changer l'heure de l'alarme ${args.label("alarm_id")}"
+        "set_alarm" -> "Créer une alarme à ${args.alarmTime()}"
         "set_alarm_enabled" ->
             (if (args.optBoolean("enabled", true)) "Activer" else "Désactiver") + " l'alarme ${args.label("alarm_id")}"
         "create_note" -> "Créer la note ${args.titleOr("title")}"
@@ -74,6 +76,9 @@ internal object SensitiveActionPolicy {
             (if (args.optBoolean("enabled", true)) "Activer" else "Désactiver") + " ${args.optString("target").take(40)}"
         else -> (if (args.optBoolean("enabled", true)) "Activer" else "Désactiver") + " le point d'accès Wi-Fi"
     }
+
+    private fun JSONObject.alarmTime(): String =
+        if (has("hour")) "%02d:%02d".format(optInt("hour"), optInt("minute")) else "l'heure demandée"
 
     private fun JSONObject.label(key: String): String =
         optString(key).trim().take(80).ifEmpty { "demandé" }

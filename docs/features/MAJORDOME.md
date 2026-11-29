@@ -30,7 +30,9 @@ seul, ou « Accepter » + empreinte si l’action est à haut risque), puis envo
 `POST /mobile/v1/assistant/approvals` `{threadId, approvalId, decision}`. Le modèle ne voit ni l’identifiant ni la
 décision et ne peut pas approuver : il n’y a plus d’échange de confirmation dans le chat ni de paramètre `decision`.
 
-- Accepté : le Majordome reprend l’appel exact et la réponse est relayée comme un message.
+- Accepté : le Majordome reprend l’appel exact et la réponse est relayée comme un message. Si la reprise aboutit à une
+  nouvelle `APPROVAL_REQUIRED` (action en deux étapes), l’utilisateur est interrogé à nouveau (3 tours au plus, puis
+  refus et `TOO_MANY_APPROVALS`).
 - Refusé, délai de 60 s dépassé ou fenêtre impossible à afficher : `DECLINE` est envoyé au serveur et l’outil renvoie
   `USER_DECLINED`, `CONFIRMATION_TIMED_OUT` ou `CONFIRMATION_UNAVAILABLE` ; rien n’a été fait.
 - Risque : champ optionnel `approval.risk` du serveur (toute valeur non vide = haut risque) ; à défaut, détecté

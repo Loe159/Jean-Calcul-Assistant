@@ -28,7 +28,7 @@ class SensitiveActionPolicyTest {
     @Test
     fun creationsAndSettingsAreLowRisk() {
         listOf(
-            "create_calendar_event", "create_calendar_events", "update_calendar_event", "update_alarm_time",
+            "create_calendar_event", "create_calendar_events", "update_calendar_event", "update_alarm_time", "set_alarm",
             "set_alarm_enabled", "create_note", "set_setting", "set_device_state", "set_hotspot",
         ).forEach { assertEquals(it, ActionRisk.LOW, risk(it)) }
     }

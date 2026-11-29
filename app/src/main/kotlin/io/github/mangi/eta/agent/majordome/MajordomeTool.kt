@@ -174,19 +174,31 @@ internal class MajordomeToolExecutor(
         return AgentModelClient.ToolResult(content.toString(), sensitive = true)
     }
 
-    /** Shows the pending write in the popup, then sends the user's decision to the homelab. */
-    private fun askUser(paired: MastraPairing, approval: MajordomeTool.PendingApproval): JSONObject {
-        val decision = confirmer.confirm(SensitiveActionPolicy.forMajordome(approval.summary, approval.risk))
-        val approve = decision == ConfirmationDecision.APPROVED
-        val raw = transport(paired).execute("POST", MajordomeTool.APPROVALS_PATH, MajordomeTool.decisionBody(threadId, approval.id, approve))
-        return when (decision) {
-            ConfirmationDecision.APPROVED -> MajordomeTool.result(raw)
-            ConfirmationDecision.DECLINED ->
-                MajordomeTool.error("USER_DECLINED", "The user refused this action. Nothing was done; do not retry unless they ask again.")
-            ConfirmationDecision.TIMED_OUT ->
-                MajordomeTool.error("CONFIRMATION_TIMED_OUT", "The user did not answer in time. Nothing was done.")
-            ConfirmationDecision.UNAVAILABLE ->
-                MajordomeTool.error("CONFIRMATION_UNAVAILABLE", "The confirmation popup could not be shown. Nothing was done.")
+    /**
+     * Shows the pending write in the popup, then sends the user's decision to the homelab. An approved write can
+     * itself end on a new approval (a two-step action): the user is asked again, up to [MAX_APPROVAL_ROUNDS] times.
+     */
+    private fun askUser(paired: MastraPairing, first: MajordomeTool.PendingApproval): JSONObject {
+        var approval = first
+        repeat(MAX_APPROVAL_ROUNDS) {
+            val decision = confirmer.confirm(SensitiveActionPolicy.forMajordome(approval.summary, approval.risk))
+            val approve = decision == ConfirmationDecision.APPROVED
+            val raw = transport(paired).execute("POST", MajordomeTool.APPROVALS_PATH, MajordomeTool.decisionBody(threadId, approval.id, approve))
+            when (decision) {
+                ConfirmationDecision.APPROVED -> approval = MajordomeTool.pendingApproval(raw) ?: return MajordomeTool.result(raw)
+                ConfirmationDecision.DECLINED ->
+                    return MajordomeTool.error("USER_DECLINED", "The user refused this action. Nothing was done; do not retry unless they ask again.")
+                ConfirmationDecision.TIMED_OUT ->
+                    return MajordomeTool.error("CONFIRMATION_TIMED_OUT", "The user did not answer in time. Nothing was done.")
+                ConfirmationDecision.UNAVAILABLE ->
+                    return MajordomeTool.error("CONFIRMATION_UNAVAILABLE", "The confirmation popup could not be shown. Nothing was done.")
+            }
         }
+        transport(paired).execute("POST", MajordomeTool.APPROVALS_PATH, MajordomeTool.decisionBody(threadId, approval.id, false))
+        return MajordomeTool.error("TOO_MANY_APPROVALS", "The action kept asking for new approvals; the last one was declined.")
+    }
+
+    private companion object {
+        const val MAX_APPROVAL_ROUNDS = 3
     }
 }

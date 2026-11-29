@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.confirm
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -30,6 +32,10 @@ internal class ActionConfirmationBroker(
 
     private val gate = ReentrantLock()
     @Volatile private var pending: Pending? = null
+    private val activeId = MutableStateFlow<String?>(null)
+
+    /** Id of the request waiting for an answer, null when none; the popup closes itself when it becomes null. */
+    val active: StateFlow<String?> = activeId
 
     /** The request the popup [requestId] was opened for; null once answered, expired or never issued. */
     fun requestFor(requestId: String): ConfirmationRequest? = pending?.takeIf { it.id == requestId }?.request
@@ -43,6 +49,7 @@ internal class ActionConfirmationBroker(
     override fun confirm(request: ConfirmationRequest): ConfirmationDecision = gate.withLock {
         val current = Pending(newId(), request)
         pending = current
+        activeId.value = current.id
         try {
             if (!show(current.id)) return@withLock ConfirmationDecision.UNAVAILABLE
             current.answer.get(timeoutMs, TimeUnit.MILLISECONDS)
@@ -53,6 +60,7 @@ internal class ActionConfirmationBroker(
             ConfirmationDecision.DECLINED
         } finally {
             pending = null
+            activeId.value = null
         }
     }
 }

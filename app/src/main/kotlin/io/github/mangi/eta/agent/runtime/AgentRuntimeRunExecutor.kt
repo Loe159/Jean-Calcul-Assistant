@@ -230,7 +230,12 @@ internal class AgentRuntimeRunExecutor(
                 },
                 confirmSensitiveAction = { toolName, args ->
                     val confirmation = io.github.mangi.eta.agent.confirm.SensitiveActionPolicy.requestFor(toolName, args)
-                    when (confirmation?.let { io.github.mangi.eta.agent.confirm.ActionConfirmation.broker(appContext).confirm(it) }) {
+                    val decision = confirmation?.let { io.github.mangi.eta.agent.confirm.ActionConfirmation.broker(appContext).confirm(it) }
+                    when {
+                        // The run was stopped while the popup was open: an Accept tapped afterwards must not run the tool.
+                        decision != null && runController.isCancelled ->
+                            ToolExecutionDecision.Reject(code = "RUN_CANCELLED", message = "The run was cancelled. The action was not performed.")
+                        else -> when (decision) {
                         null, io.github.mangi.eta.agent.confirm.ConfirmationDecision.APPROVED ->
                             ToolExecutionDecision.Allow
                         io.github.mangi.eta.agent.confirm.ConfirmationDecision.DECLINED ->
@@ -248,6 +253,7 @@ internal class AgentRuntimeRunExecutor(
                                 code = "CONFIRMATION_UNAVAILABLE",
                                 message = "The confirmation popup could not be shown. The action was not performed.",
                             )
+                        }
                     }
                 },
                 skillIndexService = skillIndexService,

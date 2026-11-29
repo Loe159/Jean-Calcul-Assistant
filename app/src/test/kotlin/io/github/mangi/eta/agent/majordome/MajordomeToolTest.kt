@@ -141,6 +141,39 @@ class MajordomeToolTest {
         assertTrue(asked.isEmpty())
     }
 
+
+    @Test
+    fun aSecondApprovalAfterAnApprovedStepAsksTheUserAgain() {
+        val bodies = mutableListOf<Pair<String, JSONObject>>()
+        var approvals = 0
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            bodies += request.url.encodedPath to JSONObject(Buffer().also { request.body?.writeTo(it) }.readUtf8())
+            val next = if (request.url.encodedPath == MajordomeTool.PATH) 0 else ++approvals
+            if (next == 0) {
+                chain.respond(200, """{"status":"APPROVAL_REQUIRED","text":"x","approval":{"id":"apr_1","summary":"Créer « Dentiste »"}}""")
+            } else if (next == 1) {
+                chain.respond(200, """{"status":"APPROVAL_REQUIRED","text":"x","approval":{"id":"apr_2","summary":"Supprimer la recette"}}""")
+            } else {
+                chain.respond(200, """{"status":"COMPLETED","text":"Fait."}""")
+            }
+        }.build()
+        val asked = mutableListOf<ConfirmationRequest>()
+        val json = JSONObject(executor(http, ConfirmationDecision.APPROVED, asked).execute(call("""{"request":"x"}""")).content)
+
+        assertEquals(2, asked.size)
+        assertEquals("COMPLETED", json.getString("status"))
+        assertEquals(listOf("apr_1", "apr_2"), bodies.filter { it.first == MajordomeTool.APPROVALS_PATH }.map { it.second.getString("approvalId") })
+    }
+
+    @Test
+    fun approvalsThatNeverEndAreDeclined() {
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            chain.respond(200, """{"status":"APPROVAL_REQUIRED","text":"x","approval":{"id":"apr_9","summary":"encore"}}""")
+        }.build()
+        val json = JSONObject(executor(http, ConfirmationDecision.APPROVED).execute(call("""{"request":"x"}""")).content)
+        assertEquals("TOO_MANY_APPROVALS", json.getString("code"))
+    }
     @Test
     fun unknownStatusAndFailuresBecomeExplicitErrors() {
         assertEquals("INVALID_RESPONSE", MajordomeTool.result("""{"status":"LATER","text":"?"}""").getString("code"))
