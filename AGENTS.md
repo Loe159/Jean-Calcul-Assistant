@@ -10,7 +10,7 @@ Personal Android assistant (Kotlin, Jetpack Compose, single `app` module) derive
 | **Anything visible on screen** | skill `coui-ui` → `DESIGN.md`, `docs/design/` |
 | Look at a composable | skill `compose-preview` → `docs/agents/PREVIEWS.md` |
 | Emulator / phone checks | skill `device-check` → `docs/agents/DEVICE.md` |
-| Show the owner work in progress, ask them to choose or approve | `docs/agents/DEV-PREVIEW.md` (`scripts/jc-preview push / ask --wait`) |
+| Show the owner work in progress or prepare a Factory review | [Preview Hub](docs/agents/DEV-PREVIEW.md), including [Unattended runs](docs/agents/DEV-PREVIEW.md#unattended-runs-mastra-factory) |
 | A feature (Brief, food, Majordome, notifications, car, self-improvement, updates) | `docs/features/` |
 | Scope questions | `docs/eta/SELECTION.md`, `product/JeanCalculProfile.kt` |
 
@@ -25,7 +25,7 @@ Skills live in `.agents/skills/` (`.claude/skills` points there). The design pro
 - **Capabilities:** root/LSPosed optional; check availability and permissions before any action.
 - **Data:** no secrets, personal accounts or real data in tests, previews, screenshots or docs.
 - **Licenses:** keep `LICENSE` and attributions (`docs/eta/UPSTREAM.md`, `docs/design/ATTRIBUTION.md`).
-- **Owner's control:** never merge, and never install on or touch the owner's phone without an explicit request. Publishing to devhub (`scripts/jc-preview`) is allowed: the owner installs from Preview Hub. Work lands on `main` (the v2 branch is gone); feature branches and PRs target `main`.
+- **Owner's control:** agents never merge. Touch the owner's phone only on explicit request. The owner's approval in Preview Hub merges the PR through the hub's worker. In Factory, the owner's phone test is never a gate in Planning or Building: at the end of Building, push the build with `--ask … --merge-pr <PR>` (no `--wait`). Feature branches and PRs target `main`.
 
 ## Build and verify
 

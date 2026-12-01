@@ -1,13 +1,13 @@
 # Jean-Calcul Preview — show the owner work in progress
 
-**Jean-Calcul Preview** is a second app on the owner's phone (`fr.loevan.jeancalcul.v2.preview`, own data, own icon) that runs development builds. It is installed **next to** the real Jean-Calcul and never replaces it. Agents push builds and review requests to **devhub**, a small server on the dev machine; the owner picks a branch, installs it with one tap, looks, and answers. The answer comes back to the agent's terminal.
+**Jean-Calcul Preview** is a second app on the owner's phone (`fr.loevan.jeancalcul.v2.preview`, own data, own icon) that runs development builds. It is installed **next to** the real Jean-Calcul and never replaces it. Agents push builds and review requests to **devhub**, a NixOS system service on minisforum; the owner picks a branch, installs it with one tap, looks, and answers. The answer comes back to the agent's terminal.
 
 Use it whenever the owner has to see, feel or choose something: a screen in progress, A/B/C component variants, motion, haptics, a flow that is not finished. Headless previews (`PREVIEWS.md`) stay your own check; Preview is the owner's.
 
 ```
-agent worktree ──jc-preview push──▶ devhub (acer-nitro, 127.0.0.1:4120) ◀──Tailscale HTTPS :4120── Preview app
-               ──jc-preview ask ───▶   builds/ reviews/ events             (Preview Hub: Reviews · Builds · Components)
-               ◀─ verdict + comment ─────────────────────────────────────── owner taps Approve / Request changes
+Factory on minisforum ──token via 127.0.0.1:4121──▶ devhub ──approved request──▶ merge worker ──▶ GitHub PR
+Laptop agents ──────────Tailscale HTTPS :4120─────▶   ▲
+Owner's Preview app ────Tailscale HTTPS :4120────────┘  install, test, approve or request changes
 ```
 
 ## Agent workflow
@@ -19,7 +19,7 @@ scripts/jc-preview ask "Planning card — which density?" \
     --option A="Current" --option B="Compact:build/previews/Compact.sheet.png" \
     --image build/previews/PlanningCard.sheet.png --wait                # blocks until the owner answers
 scripts/jc-preview push -m "…" --ask "Does the new header read well?" --wait   # both in one go
-scripts/jc-preview status                                               # branches, builds, open reviews
+scripts/jc-preview status                                               # branches, builds, review and merge status
 scripts/jc-preview wait <review-id>                                     # resume waiting on an earlier review
 ```
 
@@ -29,12 +29,69 @@ scripts/jc-preview wait <review-id>                                     # resume
 - `--wait` exits 0 on **approved** or a **choice** (prints the chosen option), 3 on **changes requested** (prints the comment), 4 on timeout (default 30 min; the review stays open — `wait` again later), and 5 on **cancelled**. Act on the comment; do not ask again for the same thing without changing it.
 - Never put secrets, personal data or real accounts in review text or images (same rule as screenshots).
 
-## Owner setup (once)
+## Merge on approve
 
-1. Expose devhub on the tailnet: entry `jean-calcul-devhub` (port 4120) in `~/nixos-config/hosts/acer-nitro/homelab.nix`, then `sudo nixos-rebuild switch`.
-2. `scripts/jc-preview service install` — systemd user service, survives reboots.
-3. On the phone, open `https://<pc>.<tailnet>.ts.net:4120/` in the browser, download the latest APK, install it once. From then on, everything happens in **Preview Hub**.
-4. In Preview Hub, enable **Live link** to get notified of new builds and review requests instantly.
+Use `push --ask TITLE --merge-pr N` to build and request approval in one command, or
+`ask TITLE --build ID --merge-pr N` to review an existing build. The worktree and
+the published build must be clean. The repository defaults to the GitHub `origin`
+remote. Use `--repo OWNER/NAME` to override it. The hub accepts only allowlisted
+repositories and pins the request to the build's full commit SHA. A new review for
+the same PR cancels the previous open review.
+
+The owner installs the matching build, tests it and taps **Approve** in Preview
+Hub. This queues a squash merge. The separate worker requires green checks and
+the PR head must still match the tested commit. A choice or changes verdict
+closes the request without a merge. `status` shows `requested`, `queued`,
+`declined`, `merged`, `failed` or `stale`. After approval, `--wait` and
+`wait` watch the merge status for up to 60 seconds and print the latest status.
+The review verdict still determines the exit code.
+
+## Unattended runs (Mastra Factory)
+
+1. Keep the owner's phone check in Review. Planning and Building must proceed
+   without it.
+2. At the end of Building, open the PR and run the CI-relevant checks locally.
+   Run the following command without `--wait`. Add the review ID and
+   **Test in Jean-Calcul Preview → approve to merge** to the PR description.
+
+   ```sh
+   scripts/jc-preview push -m "<PR title>" --ask "<one-line what to test>" \
+     --body "<numbered steps to test on the phone, expected result, PR URL>" --merge-pr <N>
+   ```
+
+3. After any new commit on the PR, including review fixes, push again with
+   `--merge-pr` to supersede the old request.
+4. If the hub is unreachable, say so in the PR and continue.
+5. For flows and anything a single frame cannot show, run the synthetic
+   `e2e/run.py` emulator and report the results. Minisforum has KVM. See `DEVICE.md`.
+
+## Owner and agent setup
+
+- **Minisforum.** The NixOS configuration `homelab.jcDevhub` manages the service, Tailscale Serve and the worker. HTTPS traffic goes to the main listener on `127.0.0.1:4120`. The host firewall restricts that port to tailscaled so devhub can trust its identity header. Factory connects to the token-only loopback listener on `127.0.0.1:4121`.
+- **Phone.** Open [the minisforum hub](https://minisforum.tailf2ccb7.ts.net:4120/) and install Jean-Calcul Preview once from the latest APK. In Preview Hub, enable **Live link** for build and review notifications.
+- **Laptop.** Point `~/.config/jean-calcul-devhub/client.json` at the shared hub. A local service is optional for standalone work.
+- **Factory.** Put the config in the sandbox user's home because Factory forwards a limited command environment. Use the agent URL and the provisioned token file.
+
+```json
+{
+  "url": "http://127.0.0.1:4121",
+  "publicUrl": "https://minisforum.tailf2ccb7.ts.net:4120",
+  "tokenFile": "/path/to/provisioned/agent-token"
+}
+```
+
+For the laptop, set `url` and `publicUrl` to the HTTPS URL (nixos-config writes
+this file). The CLI sends requests without a token to a remote hub when the token
+file is absent: the owner's Tailscale identity authenticates them. That identity
+can also answer reviews, so laptop agents must never answer one themselves (they
+already run with the owner's GitHub access). The guarantee that matters is for
+unattended agents: Factory only has the token, which cannot answer.
+
+The CLI checks `JC_DEVHUB_URL`, `JC_DEVHUB_PUBLIC_URL` and
+`JC_DEVHUB_TOKEN_FILE` first, then the matching keys in `client.json`
+under `${XDG_CONFIG_HOME:-~/.config}/jean-calcul-devhub/`. Standalone defaults
+are `http://127.0.0.1:4120`, a token in the data directory, and the HTTPS URL
+derived from `tailscale status`.
 
 ## Build
 
@@ -59,9 +116,29 @@ The two apps coexist because nothing in the manifest or code hardcodes `fr.loeva
 
 ## devhub API (v1)
 
-Server: `scripts/devhub/devhub.py`, Python stdlib only, binds `127.0.0.1:4120`; Tailscale Serve exposes it over HTTPS to the tailnet. Data: `${XDG_DATA_HOME:-~/.local/share}/jean-calcul-devhub/`.
+Server `scripts/devhub/devhub.py` uses Python stdlib only. Data lives in
+`${XDG_DATA_HOME:-~/.local/share}/jean-calcul-devhub/` by default. The token is
+generated in `<data>/token` (mode 0600) unless `--token-file` supplies an
+existing credential.
 
-**Auth.** Agent endpoints (marked *agent*) require `Authorization: Bearer <token>`; the token is generated on first start in `<data>/token` (mode 0600) and read by the CLI. Phone endpoints accept either the token or a request that came through Tailscale Serve (it carries `Tailscale-User-Login`). Anything else gets 403.
+| Listener | Authentication | Answer reviews |
+| --- | --- | --- |
+| Main with `--owner LOGIN` | Allowlisted `Tailscale-User-Login` (trimmed, case-insensitive) or bearer token on every route | Allowlisted identity required |
+| Standalone main (default) | Bearer token on every route or any Tailscale login on browser and phone routes | Bearer token or Tailscale login for ordinary reviews. Merge reviews require a Tailscale login. |
+| `--agent-port PORT` | Bearer token on every route, including health. Ignores the identity header. | Always 403 |
+
+Main listener health is public. Agents may create and cancel reviews. The
+agent listener shares builds, reviews and events with the main listener.
+
+Enable merges with `--merge-queue DIR` and one or more
+`--merge-repo OWNER/NAME` flags. The deployment provisions `pending/` and
+`results/` with access for devhub and the privileged worker. An approval
+persists the answer before devhub atomically writes `pending/<review-id>.json`
+with `reviewId`, `repository`, `pullRequest`, `headSha`, `approvedBy` and
+`approvedAt`. The worker should process each review ID idempotently and
+publish result JSON atomically with `reviewId`, `status` (`merged`, `failed`
+or `stale`), `detail` and nullable `mergeCommit`. Hub polls `results/*.json`
+every two seconds, persists the update, emits `merge`, and removes the file.
 
 **Types.**
 
@@ -73,24 +150,27 @@ Review { "id": "r-20261126-221600-7f3a", "branch": "feat/x", "buildId": "…|nul
          "title": "…", "body": "…", "images": ["sheet.png"],
          "options": [{ "id": "A", "label": "…", "image": "a.png|null", "previewFqn": "…|null" }],
          "previewFqn": "…|null", "status": "open|answered|cancelled", "createdAt": "…",
+         "merge"?: { "repository": "Owner/Name", "pullRequest": 84, "headSha": "<40 hex>",
+                     "status": "requested|queued|declined|merged|failed|stale",
+                     "detail": null, "mergeCommit": null, "updatedAt": "…" },
          "answer": null | { "verdict": "approved|changes|choice", "choice": "A|null",
                             "comment": "…", "answeredAt": "…", "installedBuildId": "…|null" } }
-Event  { "seq": 42, "type": "build|review|answer|cancel", "id": "<build or review id>", "branch": "…" }
+Event  { "seq": 42, "type": "build|review|answer|cancel|merge", "id": "<build or review id>", "branch": "…" }
 ```
 
-| Method & path | Who | Does |
+| Method & path | Standalone route | Does |
 | --- | --- | --- |
 | `GET /` | browser | HTML page: latest build per branch with download links (first install) |
-| `GET /api/v1/health` | any | `{ "ok": true, "seq": n }` (no auth) |
+| `GET /api/v1/health` | any | `{ "ok": true, "seq": n }` (public on the main listener) |
 | `GET /api/v1/state` | phone | `{ "seq", "branches": [{ "branch", "worktree", "builds": [Build…newest first, ≤5] }], "reviews": [Review…open first, ≤30] }` |
 | `GET /api/v1/events?since=SEQ&wait=25` | phone | long-poll ≤ `wait` s (max 30): `{ "seq", "events": [Event…] }` |
 | `GET /api/v1/builds/{id}/apk` | phone | the APK (`Content-Length`, matches `sha256`) |
 | `PUT /api/v1/builds/{id}/apk` | agent | raw APK body; stored as pending |
 | `POST /api/v1/builds` | agent | Build JSON (without `size`); server checks the pending APK's SHA-256, publishes, emits `build` |
-| `POST /api/v1/reviews` | agent | `{ branch, buildId?, title, body?, previewFqn?, images: [{name, data(base64 PNG)}], options: [{id, label, image?: {name,data}, previewFqn?}] }` → Review |
+| `POST /api/v1/reviews` | agent | `{ branch, buildId?, title, body?, previewFqn?, images: [{name, data(base64 PNG)}], options: [{id, label, image?: {name,data}, previewFqn?}], merge?: {repository, pullRequest} }` → Review |
 | `GET /api/v1/reviews/{id}?wait=S` | agent/phone | Review; with `wait`, returns as soon as it is no longer `open` |
 | `GET /api/v1/reviews/{id}/images/{name}` | phone | PNG |
-| `POST /api/v1/reviews/{id}/answer` | phone | `{ verdict, choice?, comment?, installedBuildId? }` → Review, emits `answer` |
+| `POST /api/v1/reviews/{id}/answer` | phone | `{ verdict, choice?, comment?, installedBuildId? }` → Review, emits `answer` and queues approved merge reviews |
 | `POST /api/v1/reviews/{id}/cancel` | agent | emits `cancel` |
 
 The event buffer holds the last 500 events in memory. If `since` is ahead of the current sequence or the requested history is unavailable, including after a restart, the server returns `{ "seq": n, "events": [], "resync": true }`. Fetch `/api/v1/state` and resume from its `seq`.

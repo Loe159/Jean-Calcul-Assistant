@@ -45,14 +45,18 @@ class DevhubTests(unittest.TestCase):
         self.enterContext(redirect_stderr(self.logs))
         self.start_server()
 
-    def start_server(self):
-        self.server = devhub.Server(0, self.data)
-        self.server.daemon_threads = False
+    def start_server(self, **options):
+        self.server = devhub.Server(0, self.data, **options)
         self.port = self.server.server_port
         self.token = self.server.store.token
-        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01})
-        self.thread.start()
-        self.addCleanup(self.stop_server, self.server, self.thread)
+        self.thread = self.run_server(self.server)
+
+    def run_server(self, server):
+        server.daemon_threads = False
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        self.addCleanup(self.stop_server, server, thread)
+        return thread
 
     @staticmethod
     def stop_server(server, thread):
@@ -65,14 +69,14 @@ class DevhubTests(unittest.TestCase):
         self.stop_server(self.server, self.thread)
         self.start_server()
 
-    def request(self, method, path, *, body=None, headers=None, auth=True, no_length=False):
+    def request(self, method, path, *, body=None, headers=None, auth=True, no_length=False, port=None):
         headers = dict(headers or {})
         if auth:
             headers.setdefault("Authorization", f"Bearer {self.token}")
         if isinstance(body, dict):
             body = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=7)
+        conn = http.client.HTTPConnection("127.0.0.1", port or self.port, timeout=7)
         try:
             if no_length:
                 conn.putrequest(method, path)
@@ -131,10 +135,127 @@ class DevhubTests(unittest.TestCase):
         return subprocess.run(
             [sys.executable, "-I", str(CLI), *args], cwd=cwd, text=True, capture_output=True,
             timeout=12, env={
-                **os.environ, "XDG_DATA_HOME": str(self.directory),
+                **os.environ, "XDG_DATA_HOME": str(self.directory), "XDG_CONFIG_HOME": str(self.directory),
                 "JC_DEVHUB_URL": f"http://127.0.0.1:{self.port}", **(env or {}),
             },
         )
+
+    def test_owner_allowlist_and_token_only_agent_listener(self):
+        self.stop_server(self.server, self.thread)
+        self.start_server(owners=["  OWNER@example.invalid  ", "second@example.invalid"])
+        agent = devhub.Server(0, self.data, store=self.server.store, agent=True)
+        self.run_server(agent)
+        port = agent.server_port
+        state = "/api/v1/state"
+        health = "/api/v1/health"
+        create = "/api/v1/reviews"
+        for path in (health, state):
+            self.assertEqual(self.request("GET", path, auth=False, headers=PHONE, port=port)[0], 403)
+            self.assertEqual(self.request("GET", path, port=port)[0], 200)
+
+        body = {"branch": "feat/sample", "title": "Check the build"}
+        self.assertEqual(self.request("POST", create, auth=False, headers=PHONE, port=port,
+                                      body=body)[0], 403)
+        code, review, _ = self.request("POST", create, port=port, body=body)
+        self.assertEqual(code, 201)
+        answer = f'{create}/{review["id"]}/answer'
+        verdict = {"verdict": "approved"}
+        self.assertEqual(self.request("POST", answer, headers=PHONE, port=port, body=verdict)[0], 403)
+        self.assertEqual(self.request("POST", answer, body=verdict)[0], 403)
+        other = {"Tailscale-User-Login": "guest@example.invalid"}
+        self.assertEqual(self.request("GET", state, auth=False, headers=other)[0], 403)
+        self.assertEqual(self.request("POST", answer, headers=other, body=verdict)[0], 403)
+        self.assertEqual(self.request("POST", create, auth=False, headers=PHONE, body=body)[0], 201)
+        owner = {"Tailscale-User-Login": "  SECOND@EXAMPLE.INVALID  "}
+        self.assertEqual(self.request("POST", answer, auth=False, headers=owner, body=verdict)[0], 200)
+
+    def start_merge_server(self):
+        self.stop_server(self.server, self.thread)
+        queue = self.directory / "merge"
+        store = devhub.Store(self.data, merge_queue=queue, merge_repos=["Example/Repo"])
+        self.start_server(store=store, owners=[PHONE["Tailscale-User-Login"]])
+        return queue
+
+    def test_merge_request_validation(self):
+        path = "/api/v1/reviews"
+        payload = {"branch": "feat/sample", "title": "Check the build", "buildId": "build-1"}
+        merge = {"repository": "example/repo", "pullRequest": 84}
+        self.publish()
+        self.assertEqual(self.request("POST", path, body={**payload, "merge": merge})[0], 400)
+        self.start_merge_server()
+        self.publish("dirty-build", dirty=True)
+        for build_id, request in (
+            ("build-1", None),
+            ("build-1", {**merge, "repository": "Other/Repo"}),
+            ("build-1", {**merge, "pullRequest": True}),
+            ("build-1", {**merge, "pullRequest": 0}),
+            ("build-1", {**merge, "pullRequest": "84"}),
+            ("missing", merge),
+            ("dirty-build", merge),
+        ):
+            with self.subTest(build_id=build_id, merge=request):
+                body = {**payload, "buildId": build_id, "merge": request}
+                self.assertEqual(self.request("POST", path, body=body)[0], 400)
+
+    def test_merge_supersession_approval_and_result(self):
+        queue = self.start_merge_server()
+        self.publish()
+        self.publish("build-2", commit="b" * 40)
+        merge = {"repository": "example/REPO", "pullRequest": 84}
+        first = self.review(buildId="build-1", merge=merge)
+        newest = self.review(buildId="build-2", merge={**merge, "repository": "EXAMPLE/repo"})
+        path = "/api/v1/reviews"
+        old = f'{path}/{first["id"]}'
+        new = f'{path}/{newest["id"]}'
+        self.assertEqual(newest["merge"]["status"], "requested")
+        self.assertIn("Approuver = merger la PR #84 (Example/Repo) au commit bbbbbbb.", newest["body"])
+        self.assertEqual(self.request("GET", old)[1]["status"], "cancelled")
+        approve = {"verdict": "approved"}
+        self.assertEqual(self.request("POST", old + "/answer", auth=False, headers=PHONE,
+                                      body=approve)[0], 409)
+        events = self.request("GET", "/api/v1/events?since=2")[1]["events"]
+        self.assertEqual([event["type"] for event in events], ["review", "cancel", "review"])
+        approved = self.request("POST", new + "/answer", auth=False, headers=PHONE, body=approve)[1]
+        self.assertEqual(approved["merge"]["status"], "queued")
+        review_id = newest["id"]
+        self.assertEqual(devhub.read_json(queue / "pending" / f"{review_id}.json"), {
+            "reviewId": review_id, "repository": "Example/Repo", "pullRequest": 84,
+            "headSha": "b" * 40, "approvedBy": PHONE["Tailscale-User-Login"],
+            "approvedAt": approved["answer"]["answeredAt"],
+        })
+        pending_mode = (queue / "pending" / f"{review_id}.json").stat().st_mode & 0o777
+        self.assertEqual(pending_mode, 0o640)  # the merge worker reads it as another user
+        result_path = queue / "results" / "worker-result.json"
+        result = {"reviewId": review_id, "status": "merged", "detail": "Squashed",
+                  "mergeCommit": "c" * 40}
+        devhub.atomic_json(result_path, result)
+        unknown = result_path.with_name("unknown.json")
+        devhub.atomic_json(unknown, {**result, "reviewId": "unknown"})
+        cursor = self.server.store.current_seq()
+        self.server.store.poll_merge_queue()
+        self.assertFalse(result_path.exists())
+        self.assertFalse(unknown.exists())
+        updated = self.request("GET", new)[1]["merge"]
+        self.assertEqual(updated["status"], "merged")
+        self.assertEqual(updated["detail"], "Squashed")
+        self.assertEqual(updated["mergeCommit"], "c" * 40)
+        self.assertEqual(self.request("GET", "/api/v1/state")[1]["reviews"][0]["merge"], updated)
+        self.assertEqual(devhub.Store(self.data).get_review(review_id, 0)["merge"], updated)
+        self.assertEqual(self.request("GET", f"/api/v1/events?since={cursor}")[1]["events"], [{
+            "seq": cursor + 1, "type": "merge", "id": review_id, "branch": "feat/sample",
+        }])
+
+    def test_changes_and_choice_decline_merge(self):
+        queue = self.start_merge_server()
+        self.publish()
+        for verdict in ({"verdict": "changes"}, {"verdict": "choice", "choice": "A"}):
+            review = self.review(buildId="build-1", merge={"repository": "example/repo",
+                                 "pullRequest": 84}, options=[{"id": "A", "label": "Compact"}])
+            path = f'/api/v1/reviews/{review["id"]}/answer'
+            code, answered, _ = self.request("POST", path, auth=False, headers=PHONE, body=verdict)
+            self.assertEqual(code, 200)
+            self.assertEqual(answered["merge"]["status"], "declined")
+        self.assertEqual(list((queue / "pending").iterdir()), [])
 
     def test_token_permissions_and_persistence(self):
         path = self.data / "token"
@@ -453,6 +574,115 @@ class DevhubTests(unittest.TestCase):
 
 
 class CLITests(unittest.TestCase):
+    def test_client_config_precedence(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config_dir = root / devhub.DATA_NAME
+            config_dir.mkdir()
+            config = {"url": "http://127.0.0.1:4121", "publicUrl": "https://file.example.invalid",
+                      "tokenFile": str(root / "file-token")}
+            devhub.atomic_json(config_dir / "client.json", config)
+            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(root)}, clear=True):
+                client = cli.Client()
+                self.assertEqual(client.url.geturl(), config["url"])
+                self.assertEqual(cli.public_url(client.config), config["publicUrl"])
+                self.assertEqual(client.token_file, Path(config["tokenFile"]))
+                with mock.patch.dict(os.environ, {
+                    "JC_DEVHUB_URL": "https://env.example.invalid",
+                    "JC_DEVHUB_PUBLIC_URL": "https://public-env.example.invalid",
+                    "JC_DEVHUB_TOKEN_FILE": str(root / "env-token"),
+                }):
+                    client = cli.Client()
+                    self.assertEqual(client.url.geturl(), "https://env.example.invalid")
+                    self.assertEqual(cli.public_url(client.config), "https://public-env.example.invalid")
+                    self.assertEqual(client.token_file, root / "env-token")
+
+    def test_remote_client_without_token_omits_authorization(self):
+        with TemporaryDirectory() as temporary:
+            env = {"XDG_CONFIG_HOME": temporary, "XDG_DATA_HOME": temporary,
+                   "JC_DEVHUB_URL": "https://hub.example.invalid:4120"}
+            with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
+                cli.http.client, "HTTPSConnection"
+            ) as connection:
+                response = connection.return_value.getresponse.return_value
+                response.status = 200
+                response.read.return_value = b'{"ok": true}'
+                self.assertTrue(cli.Client().request("GET", "/state")["ok"])
+                connection.return_value.request.assert_called_once_with(
+                    "GET", "/api/v1/state", body=None, headers={},
+                )
+
+    def test_merge_request_infers_origin_and_requires_clean_worktree(self):
+        args = cli.argparse.Namespace(repo=None, merge_pr=84)
+        for remote in ("https://github.com/Example/Repo.git", "git@github.com:Example/Repo.git",
+                       "ssh://git@github.com/Example/Repo"):
+            with self.subTest(remote=remote), mock.patch.object(cli, "git", side_effect=["", remote]):
+                self.assertEqual(cli.merge_request(args), {"repository": "Example/Repo", "pullRequest": 84})
+        with mock.patch.object(cli, "git", return_value="?? dirty"):
+            with self.assertRaisesRegex(cli.CLIError, "clean worktree"):
+                cli.merge_request(args)
+
+    def test_merge_wait_prints_result_and_preserves_approval_exit_code(self):
+        client = mock.Mock()
+        client.request.side_effect = [
+            {"status": "answered", "answer": {"verdict": "approved", "comment": ""},
+             "merge": {"status": "queued"}},
+            {"merge": {"status": "stale", "detail": "Head changed"}},
+        ]
+        with mock.patch.object(cli.time, "sleep"), redirect_stdout(io.StringIO()) as stdout:
+            self.assertEqual(cli.wait_for_review(client, "review", 1), 0)
+        self.assertEqual(stdout.getvalue(), "APPROVED\nMERGE STALE: Head changed\n")
+
+    def test_retry_approval_when_queue_directory_becomes_available(self):
+        with TemporaryDirectory() as temporary, redirect_stderr(io.StringIO()) as logs:
+            root = Path(temporary)
+            queue = root / "queue"
+            queue.touch()
+            store = devhub.Store(root / "data", merge_queue=queue, merge_repos=["Example/Repo"])
+            store.upload("build", io.BytesIO(APK), len(APK))
+            store.publish({
+                "id": "build", "branch": "topic", "worktree": "test", "commit": "a" * 40,
+                "dirty": False, "message": "Test", "versionName": "test",
+                "sha256": hashlib.sha256(APK).hexdigest(),
+                "createdAt": devhub.iso_utc(datetime.now(UTC)),
+            })
+            review = store.create_review({
+                "branch": "topic", "title": "Test", "buildId": "build",
+                "merge": {"repository": "Example/Repo", "pullRequest": 1},
+            })
+            review_id = review["id"]
+            approved = store.close_review(review_id, "answer", {"verdict": "approved"}, "owner")
+            self.assertEqual(approved["status"], "answered")
+            self.assertEqual(approved["merge"]["status"], "requested")
+            self.assertIn("cannot initialize merge pending", logs.getvalue())
+            queue.unlink()
+            store = devhub.Store(root / "data", merge_queue=queue, merge_repos=["Example/Repo"])
+            store.poll_merge_queue()
+            self.assertEqual(store.get_review(review_id, 0)["merge"]["status"], "queued")
+            pending = devhub.read_json(queue / "pending" / f"{review_id}.json")
+            self.assertEqual(pending["approvedBy"], "owner")
+            result = queue / "results" / "result.json"
+            devhub.atomic_json(result, {"reviewId": review_id, "status": "stale",
+                                       "detail": "Head changed", "mergeCommit": None})
+            cursor = store.current_seq()
+            store.poll_merge_queue()
+            self.assertEqual(store.get_review(review_id, 0)["merge"]["status"], "stale")
+            self.assertEqual(store.poll_events(cursor, 0)["events"][0]["type"], "merge")
+            self.assertFalse(result.exists())
+
+    def test_external_token_is_required_and_not_generated(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / "credential"
+            with self.assertRaises(FileNotFoundError):
+                devhub.Store(root / "data", token_file=path)
+            path.write_text("   \n", encoding="ascii")
+            with self.assertRaises(ValueError):
+                devhub.Store(root / "data", token_file=path)
+            path.write_text("synthetic-token\n", encoding="ascii")
+            self.assertEqual(devhub.Store(root / "data", token_file=path).token, "synthetic-token")
+            self.assertFalse((root / "data" / "token").exists())
+
     def test_option_parsing(self):
         cases = (
             ("A=Current", ("A", "Current", None, None)),
