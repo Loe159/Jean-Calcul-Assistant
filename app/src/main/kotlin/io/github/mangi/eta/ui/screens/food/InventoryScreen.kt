@@ -27,8 +27,12 @@ internal const val ExpiringInventoryFilter = "expiring"
 
 @Composable
 internal fun InventoryScreen(filter: String?, onBack: () -> Unit) {
-    val slots = inventoryPageSlots(filter == ExpiringInventoryFilter)
-    FoodPage(stringResource(R.string.food_inventory), onBack, overlay = slots.overlay) {
+    val snackbars = remember { SnackbarHostState() }
+    val slots = inventoryPageSlots(filter == ExpiringInventoryFilter, snackbars)
+    FoodPage(stringResource(R.string.food_inventory), onBack, overlay = {
+        slots.overlay()
+        Box(Modifier.fillMaxSize()) { SnackbarHost(snackbars, Modifier.align(Alignment.BottomCenter)) }
+    }) {
         slots.content()
     }
 }
@@ -81,8 +85,17 @@ internal fun PantryRowModel.toRowUi(today: LocalDate) = FoodStockRowUi(
 /** Soon = expired, today, or within two days (the prototype's « À consommer bientôt »). */
 internal fun PantryRowModel.isSoon(today: LocalDate) = bestBefore != null && !bestBefore.isAfter(today.plusDays(2))
 
+internal fun PantryResponse?.addedVisibility(productId: Long): Boolean =
+    this?.rows()?.any { it.product.grocyProductId == productId && it.amount > 0 } == true
+
+private data class AddedStock(val productId: Long?, val name: String, val location: String?)
+
 @Composable
-internal fun inventoryPageSlots(expiringInitially: Boolean, onFindRecipe: (() -> Unit)? = null): FoodPageSlots {
+internal fun inventoryPageSlots(
+    expiringInitially: Boolean,
+    snackbars: SnackbarHostState,
+    onFindRecipe: (() -> Unit)? = null,
+): FoodPageSlots {
     val repo = foodRuntime().repository
     val snapshot by remember(repo) { repo.pantry() }.collectAsState(initial = null)
     var place by rememberSaveable { mutableStateOf<LocationKind?>(null) }
@@ -98,7 +111,26 @@ internal fun inventoryPageSlots(expiringInitially: Boolean, onFindRecipe: (() ->
     var correcting by rememberSaveable { mutableStateOf<Long?>(null) }
     val pantry = snapshot?.value
     val today = remember { LocalDate.now() }
-    LaunchedEffect(repo, refresh) { error = repo.refreshPantry() as? FoodResult.Failure }
+    var justAdded by remember { mutableStateOf<AddedStock?>(null) }
+    val savedMessage = justAdded?.let { added ->
+        if (added.location == null) stringResource(R.string.food_stock_added_name, added.name)
+        else stringResource(R.string.food_stock_added, added.name, added.location)
+    }
+    val notVisibleMessage = stringResource(R.string.food_stock_saved_not_visible)
+    val refreshLabel = stringResource(R.string.food_stock_refresh)
+    LaunchedEffect(repo, refresh) {
+        val fetched = repo.refreshPantry()
+        error = fetched as? FoodResult.Failure
+        val added = justAdded ?: return@LaunchedEffect
+        if (added.productId == null || (fetched as? FoodResult.Success)?.value.addedVisibility(added.productId)) {
+            justAdded = null
+            snackbars.showSnackbar(checkNotNull(savedMessage))
+        } else if (snackbars.showSnackbar(notVisibleMessage, refreshLabel) == SnackbarResult.ActionPerformed) {
+            refresh++
+        } else {
+            justAdded = null
+        }
+    }
 
     return FoodPageSlots(
         content = {
@@ -123,6 +155,13 @@ internal fun inventoryPageSlots(expiringInitially: Boolean, onFindRecipe: (() ->
                     onScan = { scanning = true },
                     onClose = { adding = false; pendingBarcode = null },
                     onWrite = { refresh++ },
+                    onAdded = { result, request, name, location ->
+                        query = ""
+                        place = null
+                        soonOnly = false
+                        justAdded = AddedStock(result.lines.firstOrNull()?.grocyProductId ?: request.grocyProductId, name, location)
+                        refresh++
+                    },
                 )
             }
             if (scanning) {

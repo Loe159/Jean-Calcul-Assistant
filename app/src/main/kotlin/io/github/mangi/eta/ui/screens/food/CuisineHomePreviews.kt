@@ -5,6 +5,7 @@ import io.github.mangi.eta.food.*
 import io.github.mangi.eta.ui.preview.CouiPhonePreviews
 import io.github.mangi.eta.ui.preview.CouiPreviewTheme
 import io.github.mangi.eta.ui.preview.CouiStressPreviews
+import io.github.mangi.eta.ui.screens.food.components.PutAwayRowSheet
 import java.time.LocalDate
 
 /** Synthetic library for the Cuisine page previews. */
@@ -123,12 +124,15 @@ private object ShoppingPreviewData {
         item("Serviettes", 1.0, UnitCode.PACK, null, ShoppingItemState.TODO, product = null),
     )
     private val projection = projectShopping(items, aisles)
+    private val mixedProjection = projectShopping(items +
+        item("Farine", 1.0, UnitCode.PACK, null, ShoppingItemState.IN_BASKET, product = null), aisles)
     private val titles = mapOf(
         CuisineHomePreviewData.salad.id to CuisineHomePreviewData.salad.title,
         CuisineHomePreviewData.pasta.id to "Pâtes tomate",
     )
 
-    fun state(storeMode: Boolean = false): ShoppingTabUi {
+    fun state(storeMode: Boolean = false, mixed: Boolean = false): ShoppingTabUi {
+        val projection = if (mixed) mixedProjection else projection
         val (groups, stocked) = projection.toTabUi(titles, "", storeMode)
         return ShoppingTabUi(CuisineContentState.READY, groups = groups, stocked = stocked,
             inBasket = projection.inBasketCount, total = projection.remainingCount + projection.inBasketCount, storeMode = storeMode)
@@ -162,11 +166,38 @@ private fun CuisineShoppingStorePreview() = ShoppingPreview(ShoppingPreviewData.
 private fun CuisineShoppingEmptyPreview() = ShoppingPreview(ShoppingPreviewData.empty)
 
 @CouiPhonePreviews
+@CouiStressPreviews
+@CuisineNarrowFontPreview
 @Composable
 private fun CuisineShoppingPutAwayPreview() {
-    val state = ShoppingPreviewData.state()
+    val state = ShoppingPreviewData.state(mixed = true)
     ShoppingPreview(state) {
-        PutAwaySheet(state.basketRows, { "Réfrigérateur" }, busy = false, error = null, onClose = {}, onConfirm = {})
+        PutAwaySheet(state.basketRows, { "Réfrigérateur" }, { !it.canStock }, state.stockableInBasket,
+            busy = false, error = null, onClose = {}, onEdit = {}, onConfirm = {})
+    }
+}
+
+@CouiPhonePreviews
+@CouiStressPreviews
+@CuisineNarrowFontPreview
+@Composable
+private fun CuisinePutAwayRowSearchPreview() = PutAwayRowPreview(associateProduct = true)
+
+@CouiPhonePreviews
+@CouiStressPreviews
+@CuisineNarrowFontPreview
+@Composable
+private fun CuisinePutAwayRowLocationPreview() = PutAwayRowPreview(associateProduct = false)
+
+@Composable
+private fun PutAwayRowPreview(associateProduct: Boolean) {
+    val state = ShoppingPreviewData.state(mixed = true)
+    val row = state.basketRows.first { it.canStock != associateProduct }
+    val products = listOf(CatalogProduct(7, "Farine de blé", StockUnit(1, "paquet", UnitCode.PACK), 2, 0.0))
+    val locations = listOf(PantryLocation(1, "Frigo"), PantryLocation(2, "Placards"), PantryLocation(3, "Congélateur"))
+    ShoppingPreview(state) {
+        PutAwayRowSheet(row, PutAwayChoice(row.row.grocyProductId, locationId = 1L.takeUnless { associateProduct }),
+            products, locations, onClose = {}, onSave = {})
     }
 }
 

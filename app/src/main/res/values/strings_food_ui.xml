@@ -465,6 +465,12 @@
         <item quantity="other">Ces %1$d articles vont être ajoutés à votre stock. Rien n’est modifié avant votre confirmation.</item>
     </plurals>
     <string name="food_put_away_needs_product">À associer à un produit avant de le ranger</string>
+    <string name="food_put_away_unknown_unit">Unité inconnue, à corriger dans Grocy</string>
+    <string name="food_put_away_choose_location">Choisir un emplacement</string>
+    <string name="food_put_away_no_ready_items">Ouvrez un article pour choisir son produit ou son emplacement.</string>
+    <string name="food_put_away_remaining">Les autres articles resteront dans le panier.</string>
+    <string name="food_put_away_item_title">Préparer</string>
+    <string name="food_put_away_sheet_title">Ranger</string>
     <string name="food_put_away_partial">Une partie des articles n’a pas pu être rangée</string>
     <string name="food_put_away_done">Courses rangées dans le stock</string>
 
@@ -517,4 +523,8 @@
     <!-- Brief -->
     <string name="food_brief_meal_planned">Repas prévu</string>
     <string name="food_brief_view_list">Voir la liste</string>
+    <string name="food_stock_added">%1$s ajouté · %2$s</string>
+    <string name="food_stock_added_name">%1$s ajouté</string>
+    <string name="food_stock_saved_not_visible">Enregistré, pas encore visible dans le frigo</string>
+    <string name="food_stock_refresh">Actualiser</string>
 </resources>
