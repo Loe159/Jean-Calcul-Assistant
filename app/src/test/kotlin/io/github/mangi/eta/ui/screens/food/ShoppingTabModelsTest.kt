@@ -41,6 +41,29 @@ class ShoppingTabModelsTest {
     }
 
     @Test
+    fun `put away excludes unresolved rows and uses chosen product and location`() {
+        val free = line("Farine", null, null, ShoppingItemState.IN_BASKET)
+        val (groups, _) = projectShopping(items + free, aisles).toTabUi(emptyMap(), "", storeMode = true)
+        val rows = groups.single { it.name == STORE_BASKET }.rows
+        val ready = rows.single { it.row.name == "Pommes" }
+        val flour = rows.single { it.row.name == "Farine" }
+        val places = setOf(1L, 2L)
+        val choices = mapOf(ready.key to PutAwayChoice(11, locationId = 1), flour.key to PutAwayChoice(locationId = 2))
+        assertEquals(1, rows.count { it.putAwayLines(choices.getValue(it.key), places).isNotEmpty() })
+        val linked = flour.putAwayLines(PutAwayChoice(20, locationId = 2), places).single()
+        assertEquals(free.id, linked.itemId)
+        assertEquals(free.revision, linked.expectedRevision)
+        assertEquals(20L, linked.grocyProductId)
+        assertEquals(2L, linked.locationId)
+        val created = flour.putAwayLines(PutAwayChoice(newProductName = " Farine ", locationId = 1), places).single()
+        assertEquals(PutAwayNewProduct("Farine", 1), created.newProduct)
+        assertEquals(emptyList<PutAwayLine>(), flour.putAwayLines(PutAwayChoice(20, locationId = 3), places))
+        val attempt = PutAwayAttempt.new(listOf(linked))
+        assertEquals(attempt.id, attempt.forLines(listOf(linked.copy())).id)
+        org.junit.Assert.assertNotEquals(attempt.id, attempt.forLines(listOf(linked.copy(locationId = 1))).id)
+    }
+
+    @Test
     fun `search filters rows and free text lines cannot be stocked`() {
         val (groups, _) = projection.toTabUi(emptyMap(), "servi", storeMode = false)
         val towels = groups.single().rows.single()
