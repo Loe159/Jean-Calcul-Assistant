@@ -6,6 +6,7 @@ import base64
 from collections import deque
 from datetime import UTC, datetime
 import http.client
+from ipaddress import ip_address
 import json
 import math
 import os
@@ -19,14 +20,15 @@ from urllib.parse import quote, urlencode, urlsplit
 # The wrapper uses Python's isolated mode, which omits this directory from sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from devhub import (
-    APK_LIMIT, APIError, IMAGE_LIMIT, PNG_SIGNATURE, PORT, atomic_json, atomic_write,
-    data_dir, format_age, hash_stream, iso_utc, read_json, safe_name,
+    APK_LIMIT, APIError, IMAGE_LIMIT, PNG_SIGNATURE, PORT, REPOSITORY, atomic_json, atomic_write,
+    data_dir, format_age, hash_stream, iso_utc, read_json, safe_name, serve_flags,
 )
 
 
 SERVER_SCRIPT = Path(__file__).resolve().with_name("devhub.py")
 UNIT = "jean-calcul-devhub.service"
-START_HINT = "Run scripts/jc-preview service install or scripts/jc-preview serve."
+START_HINT = ("The shared hub runs on minisforum. For a local hub, run "
+              "scripts/jc-preview service install or scripts/jc-preview serve.")
 
 
 class CLIError(Exception):
@@ -37,22 +39,58 @@ class HubUnavailable(CLIError):
     pass
 
 
+def client_config():
+    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    path = Path(base).expanduser() / data_dir().name / "client.json"
+    try:
+        config = read_json(path)
+    except FileNotFoundError:
+        config = {}
+    if not isinstance(config, dict):
+        raise CLIError("Devhub client.json must contain an object")
+    settings = {}
+    for key, env in (
+        ("url", "JC_DEVHUB_URL"), ("publicUrl", "JC_DEVHUB_PUBLIC_URL"),
+        ("tokenFile", "JC_DEVHUB_TOKEN_FILE"),
+    ):
+        value = os.environ.get(env) or config.get(key)
+        if value is not None and not isinstance(value, str):
+            raise CLIError(f"Devhub client setting {key} must be a string")
+        settings[key] = value
+    return settings
+
+
+def is_loopback(hostname):
+    if hostname.rstrip(".").lower() == "localhost":
+        return True
+    try:
+        return ip_address(hostname).is_loopback
+    except ValueError:
+        return False
+
+
 class Client:
     def __init__(self):
-        self.url = urlsplit(os.environ.get("JC_DEVHUB_URL") or f"http://127.0.0.1:{PORT}")
+        self.config = client_config()
+        self.url = urlsplit(self.config["url"] or f"http://127.0.0.1:{PORT}")
         if self.url.scheme not in ("http", "https") or not self.url.hostname:
-            raise CLIError("JC_DEVHUB_URL must be an HTTP or HTTPS URL")
+            raise CLIError("Devhub client URL must be an HTTP or HTTPS URL")
+        self.token_file = Path(self.config["tokenFile"] or data_dir() / "token").expanduser()
         self.token = None
 
-    def request(self, method, path, *, payload=None, upload=None, wait=0, authenticated=True):
+    def request(self, method, path, *, payload=None, upload=None, wait=0, authenticated=True,
+                timeout=None):
         headers = {}
         if authenticated:
             if self.token is None:
                 try:
-                    self.token = (data_dir() / "token").read_text(encoding="ascii").strip()
+                    self.token = self.token_file.read_text(encoding="ascii").strip()
                 except FileNotFoundError:
-                    raise HubUnavailable(f"Devhub token is missing. {START_HINT}") from None
-            headers["Authorization"] = f"Bearer {self.token}"
+                    if is_loopback(self.url.hostname):
+                        raise HubUnavailable(f"Devhub token is missing. {START_HINT}") from None
+                    self.token = ""
+            if self.token:
+                headers["Authorization"] = f"Bearer {self.token}"
         body = None
         if payload is not None:
             body = json.dumps(payload).encode("utf-8")
@@ -61,7 +99,9 @@ class Client:
             body, size = upload
             headers.update({"Content-Type": "application/octet-stream", "Content-Length": str(size)})
         cls = http.client.HTTPSConnection if self.url.scheme == "https" else http.client.HTTPConnection
-        connection = cls(self.url.hostname, self.url.port, timeout=max(30, wait + 10))
+        if timeout is None:
+            timeout = max(30, wait + 10)
+        connection = cls(self.url.hostname, self.url.port, timeout=timeout)
         try:
             connection.request(method, self.url.path.rstrip("/") + "/api/v1" + path,
                                body=body, headers=headers)
@@ -99,8 +139,8 @@ def current_branch(cwd=None, commit=None):
     return f"detached-{commit[:7]}"
 
 
-def public_url():
-    configured = os.environ.get("JC_DEVHUB_PUBLIC_URL")
+def public_url(config):
+    configured = config["publicUrl"]
     if configured:
         return configured
     try:
@@ -111,7 +151,7 @@ def public_url():
             return f"https://{name}:{PORT}"
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
         pass
-    print("Warning: no public devhub URL. Set JC_DEVHUB_PUBLIC_URL or configure Tailscale.",
+    print("Warning: no public devhub URL. Set publicUrl in client.json, set JC_DEVHUB_PUBLIC_URL, or configure Tailscale.",
           file=sys.stderr)
     return ""
 
@@ -144,9 +184,30 @@ def version_name(folder):
     return value if isinstance(value, str) else ""
 
 
+def merge_request(args, cwd=None):
+    if args.merge_pr is None:
+        return None
+    if git("status", "--porcelain", cwd=cwd):
+        raise CLIError("--merge-pr requires a clean worktree")
+    repository = args.repo
+    if repository is None:
+        remote = git("remote", "get-url", "origin", cwd=cwd)
+        match = re.fullmatch(
+            r"(?:https://github\.com/|ssh://(?:git@)?github\.com(?::[0-9]+)?/|git@github\.com:)"
+            r"([^/]+/[^/]+)/?", remote, re.IGNORECASE,
+        )
+        if match is None:
+            raise CLIError("Cannot infer the GitHub repository from origin. Pass --repo OWNER/NAME.")
+        repository = match[1].removesuffix(".git")
+    if not REPOSITORY.fullmatch(repository):
+        raise CLIError("--repo requires OWNER/NAME")
+    return {"repository": repository, "pullRequest": args.merge_pr}
+
+
 def push(args):
     started = time.monotonic()
     root = Path(git("rev-parse", "--show-toplevel"))
+    merge = merge_request(args, root)
     commit = git("rev-parse", "HEAD", cwd=root)
     branch = current_branch(root, commit)
     now = datetime.now(UTC)
@@ -154,18 +215,23 @@ def push(args):
     message = args.message if args.message is not None else git("log", "-1", "--format=%s", cwd=root)
     client = Client()
     client.request("GET", "/state")
-    hub_url = public_url()
+    hub_url = public_url(client.config)
     metadata = {
         "buildId": build_id, "branch": branch, "worktree": root.name, "commit": commit,
         "dirty": bool(git("status", "--porcelain", cwd=root)), "message": message,
         "builtAt": iso_utc(now), "hubUrl": hub_url,
     }
+    if merge and metadata["dirty"]:
+        raise CLIError("--merge-pr requires a clean build")
     folder = root / "app" / "build-devpreview"
     asset_dir = folder / "dev-build-assets"
     asset_dir.mkdir(parents=True, exist_ok=True)
     atomic_json(asset_dir / "dev-build.json", metadata)
     if not args.skip_build:
         run_gradle(root, hub_url)
+    if merge and (git("rev-parse", "HEAD", cwd=root) != commit
+                  or git("status", "--porcelain", cwd=root)):
+        raise CLIError("Worktree changed during the build. Rebuild before requesting a merge.")
     apk_dir = folder / "outputs" / "apk" / "debug"
     apk_path = apk_dir / "JeanCalculPreview.apk"
     if not apk_path.is_file():
@@ -184,7 +250,7 @@ def push(args):
     print(f"Published {build_id} on {branch} in {time.monotonic() - started:.1f}s"
           " — open Preview Hub on the phone", flush=True)
     if args.ask is not None:
-        return submit_review(client, args, args.ask, branch, build_id)
+        return submit_review(client, args, args.ask, branch, build_id, merge=merge, hub_url=hub_url)
     return 0
 
 
@@ -247,23 +313,36 @@ def review_payload(args, title, branch, build_id):
     }
 
 
-def submit_review(client, args, title, branch, build_id):
-    review = client.request("POST", "/reviews", payload=review_payload(args, title, branch, build_id))
+def submit_review(client, args, title, branch, build_id, *, merge=None, hub_url=None):
+    payload = review_payload(args, title, branch, build_id)
+    if merge:
+        payload["merge"] = merge
+    review = client.request("POST", "/reviews", payload=payload)
     print(f'Review {review["id"]} — open Preview Hub on the phone', flush=True)
+    if merge:
+        url = hub_url or client.config["publicUrl"] or client.url.geturl()
+        print(f'{url} — approving will merge PR #{merge["pullRequest"]}', flush=True)
     return wait_for_review(client, review["id"], args.timeout) if args.wait else 0
 
 
 def ask(args):
+    merge = merge_request(args)
     client = Client()
     branch = args.branch if args.branch is not None else current_branch()
     build_id = args.build
+    if merge:
+        state = client.request("GET", "/state")
+        build = next((build for entry in state["branches"] for build in entry["builds"]
+                      if build["id"] == build_id), None)
+        if build is None or build["dirty"]:
+            raise CLIError("--merge-pr requires a published clean build. Check --build ID.")
     if build_id is None and not args.no_build:
         state = client.request("GET", "/state")
         for entry in state["branches"]:
             if entry["branch"] == branch and entry["builds"]:
                 build_id = entry["builds"][0]["id"]
                 break
-    return submit_review(client, args, args.title, branch, build_id)
+    return submit_review(client, args, args.title, branch, build_id, merge=merge)
 
 
 def wait_for_review(client, review_id, timeout):
@@ -287,16 +366,36 @@ def wait_for_review(client, review_id, timeout):
                 print("APPROVED")
             if answer["comment"]:
                 print(answer["comment"])
+            if verdict == "approved" and review.get("merge"):
+                wait_for_merge(client, path, review["merge"])
             return 3 if verdict == "changes" else 0
         if time.monotonic() >= deadline:
             print("TIMEOUT")
             return 4
 
 
+def wait_for_merge(client, path, merge):
+    deadline = time.monotonic() + 60
+    while merge["status"] in ("requested", "queued"):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(2, remaining))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            merge = client.request("GET", path, timeout=remaining)["merge"]
+        except HubUnavailable:
+            continue
+    detail = f': {merge["detail"]}' if merge.get("detail") else ""
+    print(f'MERGE {merge["status"].upper()}{detail}')
+
+
 def status():
     client = Client()
     try:
-        health = client.request("GET", "/health", authenticated=False)
+        health = client.request("GET", "/health")
     except HubUnavailable as error:
         print(f"Devhub down — {error}")
         return 1
@@ -312,6 +411,13 @@ def status():
     for review in state["reviews"]:
         if review["status"] == "open":
             print(f'  {review["id"]}  {review["branch"]}  {review["title"]}')
+    merges = [review for review in state["reviews"] if review.get("merge")]
+    if merges:
+        print("Merge reviews")
+        for review in merges:
+            merge = review["merge"]
+            print(f'  {review["id"]}  {merge["repository"]} #{merge["pullRequest"]}'
+                  f'  {merge["status"]} ({review["status"]})')
     return 0
 
 
@@ -350,7 +456,7 @@ def service(action):
         activate = ["restart", UNIT] if running else ["enable", "--now", UNIT]
         subprocess.run([*systemctl, *activate], check=True)
         print("Installed devhub. Run loginctl enable-linger $USER to start it without logging in.")
-        print("Enable the jean-calcul-devhub Tailscale Serve entry on HTTPS port 4120.")
+        print("The shared hub runs on minisforum. To expose this local hub, use Tailscale Serve on port 4120.")
         return 0
     if action == "logs":
         journalctl = os.environ.get("JC_DEVHUB_JOURNALCTL", "journalctl")
@@ -383,6 +489,8 @@ def cli_id(value):
 
 
 def review_flags(parser):
+    parser.add_argument("--merge-pr", type=int, metavar="N")
+    parser.add_argument("--repo", metavar="OWNER/NAME")
     parser.add_argument("--body", default="")
     parser.add_argument("--image", action="append", default=[])
     parser.add_argument("--option", action="append", type=parse_option, default=[])
@@ -394,9 +502,7 @@ def review_flags(parser):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="jc-preview", description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
-    serve_command = commands.add_parser("serve", allow_abbrev=False)
-    serve_command.add_argument("--port", type=int)
-    serve_command.add_argument("--data")
+    serve_flags(commands.add_parser("serve", allow_abbrev=False))
     service_command = commands.add_parser("service", allow_abbrev=False)
     service_command.add_argument("action", choices=("install", "status", "logs", "restart", "uninstall"))
     push_command = commands.add_parser("push", allow_abbrev=False)
@@ -417,22 +523,28 @@ def main(argv=None):
     wait_command.add_argument("--timeout", type=timeout_value, default=1800)
     commands.add_parser("status", allow_abbrev=False)
     commands.add_parser("cancel", allow_abbrev=False).add_argument("id", type=cli_id)
+    argv = sys.argv[1:] if argv is None else argv
     args = parser.parse_args(argv)
+    if args.command in ("push", "ask"):
+        review_parser = push_command if args.command == "push" else ask_command
+        if args.repo and args.merge_pr is None:
+            review_parser.error("--repo requires --merge-pr")
+        if args.merge_pr is not None and args.merge_pr <= 0:
+            review_parser.error("--merge-pr requires a positive PR number")
+        if args.merge_pr is not None and args.command == "ask" and args.build is None:
+            ask_command.error("--merge-pr requires --build ID")
+        if args.merge_pr is not None and args.command == "push" and args.skip_build:
+            push_command.error("--merge-pr requires a fresh build and cannot be used with --skip-build")
     try:
         match args.command:
             case "serve":
-                command = [sys.executable, "-I", str(SERVER_SCRIPT), "serve"]
-                if args.port is not None:
-                    command.extend(["--port", str(args.port)])
-                if args.data is not None:
-                    command.extend(["--data", args.data])
-                os.execv(sys.executable, command)
+                os.execv(sys.executable, [sys.executable, "-I", str(SERVER_SCRIPT), *argv])
             case "service":
                 return service(args.action)
             case "push":
                 if args.ask is None and (
                     args.wait or args.body or args.image or args.option or args.preview
-                    or args.timeout != 1800
+                    or args.timeout != 1800 or args.merge_pr is not None
                 ):
                     push_command.error("review flags require --ask TITLE")
                 return push(args)

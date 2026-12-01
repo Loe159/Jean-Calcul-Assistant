@@ -5,6 +5,7 @@ import argparse
 import base64
 import binascii
 from collections import deque
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 import hashlib
 from html import escape
@@ -29,6 +30,8 @@ APK_LIMIT = 250 * 1024 * 1024
 IMAGE_LIMIT = 8 * 1024 * 1024
 JSON_LIMIT = 30 * 1024 * 1024
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+COMMIT = re.compile(r"[0-9A-Fa-f]{40}")
+REPOSITORY = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+")
 SAFE_NAME = re.compile(r"[A-Za-z0-9._-]{1,96}")
 APK_TYPE = "application/vnd.android.package-archive"
 
@@ -57,27 +60,29 @@ def format_age(value, now=None):
     return "0s"
 
 
-def atomic_write(path, data):
+def atomic_write(path, data, mode=None):
     fd, temporary = tempfile.mkstemp(dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
+            if mode is not None:
+                os.fchmod(stream.fileno(), mode)
             stream.write(data)
         os.replace(temporary, path)
     finally:
         Path(temporary).unlink(missing_ok=True)
 
 
-def atomic_json(path, value):
-    atomic_write(path, (json.dumps(value, ensure_ascii=True) + "\n").encode("utf-8"))
+def atomic_json(path, value, mode=None):
+    atomic_write(path, (json.dumps(value, ensure_ascii=True) + "\n").encode("utf-8"), mode)
 
 
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def load_token(root):
-    path = root / "token"
-    if not path.exists():
+def load_token(root, token_file=None):
+    path = token_file if token_file is not None else root / "token"
+    if token_file is None and not path.exists():
         fd, temporary = tempfile.mkstemp(dir=root)
         try:
             with os.fdopen(fd, "w", encoding="ascii") as stream:
@@ -143,7 +148,7 @@ def build_metadata(payload):
     }
     if not isinstance(build["dirty"], bool):
         raise APIError(400, "Invalid dirty")
-    if not re.fullmatch(r"[0-9A-Fa-f]{40}", build["commit"]):
+    if not COMMIT.fullmatch(build["commit"]):
         raise APIError(400, "Invalid commit")
     if not re.fullmatch(r"[0-9a-f]{64}", build["sha256"]):
         raise APIError(400, "Invalid sha256")
@@ -225,10 +230,18 @@ def hash_stream(source, destination=None, length=None):
 
 
 class Store:
-    def __init__(self, root):
+    def __init__(self, root, *, token_file=None, merge_queue=None, merge_repos=()):
         self.root = Path(root)
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.token = load_token(self.root)
+        self.token = load_token(self.root, token_file)
+        self.merge_queue = merge_queue
+        self.merge_repos = {repo.casefold(): repo for repo in merge_repos}
+        if merge_queue is not None:
+            for name in ("pending", "results"):
+                try:
+                    (merge_queue / name).mkdir(parents=True, exist_ok=True)
+                except OSError as error:
+                    print(f"devhub: cannot initialize merge {name}: {error}", file=sys.stderr)
         self.builds_dir = self.root / "builds"
         self.reviews_dir = self.root / "reviews"
         self.builds_dir.mkdir(exist_ok=True)
@@ -285,7 +298,7 @@ class Store:
 
     @staticmethod
     def public_review(review):
-        return {key: value for key, value in review.items() if key != "cancelledAt"}
+        return {key: value for key, value in review.items() if key not in ("cancelledAt", "approvedBy")}
 
     def reserve_seq(self):
         # Persist the cursor before committing so a restart can resync even after a crash.
@@ -393,10 +406,121 @@ class Store:
                 raise APIError(404, "Build not found")
             return (self.builds_dir / build_id / "app.apk").open("rb"), build
 
+    def merge_request(self, payload, build_id, now):
+        if self.merge_queue is None:
+            raise APIError(400, "Merge queue is disabled")
+        if not isinstance(payload, dict):
+            raise APIError(400, "Invalid merge request")
+        repository = self.merge_repos.get(string_field(payload, "repository").casefold())
+        if repository is None:
+            raise APIError(400, "Repository is not allowlisted")
+        pr = payload.get("pullRequest")
+        if type(pr) is not int or pr <= 0:
+            raise APIError(400, "Invalid pullRequest")
+        build = self.builds.get(build_id)
+        if build is None or build["dirty"] is not False or not COMMIT.fullmatch(build["commit"]):
+            raise APIError(400, "Merge requires a published clean build with a full commit SHA")
+        return {
+            "repository": repository, "pullRequest": pr, "headSha": build["commit"],
+            "status": "requested", "detail": None, "mergeCommit": None, "updatedAt": now,
+        }
+
+    def supersede_reviews(self, merge, now):
+        for review in list(self.reviews.values()):
+            previous = review.get("merge")
+            if (review["status"] == "open" and previous
+                    and previous["repository"].casefold() == merge["repository"].casefold()
+                    and previous["pullRequest"] == merge["pullRequest"]):
+                cancelled = {**review, "status": "cancelled", "cancelledAt": now}
+                self.save_review(cancelled, "cancel")
+
+    def save_review(self, review, event):
+        if event is not None:
+            self.reserve_seq()
+        atomic_json(self.reviews_dir / review["id"] / "review.json", review)
+        self.reviews[review["id"]] = review
+        if event is not None:
+            self.emit(event, review)
+
+    def update_merge(self, review, status, *, detail=None, merge_commit=None, event="merge"):
+        updated = {**review, "merge": {
+            **review["merge"], "status": status, "detail": detail, "mergeCommit": merge_commit,
+            "updatedAt": iso_utc(datetime.now(UTC)),
+        }}
+        self.save_review(updated, event)
+        return updated
+
+    def queue_approval(self, review, *, event="merge"):
+        merge = review["merge"]
+        review_id = review["id"]
+        path = self.merge_queue / "pending" / f"{review_id}.json"
+        try:
+            # A previous attempt can leave the pending file behind if state storage fails.
+            if not path.exists():
+                atomic_json(path, {
+                    "reviewId": review_id, "repository": merge["repository"],
+                    "pullRequest": merge["pullRequest"], "headSha": merge["headSha"],
+                    "approvedBy": review["approvedBy"], "approvedAt": review["answer"]["answeredAt"],
+                }, mode=0o640)  # read by the merge worker, which runs as another user
+            return self.update_merge(review, "queued", event=event)
+        except OSError as error:
+            print(f"devhub: cannot queue merge {review_id}: {error}", file=sys.stderr)
+            return review
+
+    def apply_merge_result(self, result):
+        if not isinstance(result, dict):
+            raise ValueError("Expected a result object")
+        review_id = safe_name(result.get("reviewId"), "review id")
+        status = result.get("status")
+        detail = string_field(result, "detail")
+        merge_commit = result["mergeCommit"]
+        if status not in ("merged", "failed", "stale") or (
+            merge_commit is not None and not isinstance(merge_commit, str)
+        ):
+            raise ValueError("Invalid merge result")
+        review = self.reviews.get(review_id)
+        if review and review.get("approvedBy") and review["merge"]["status"] in ("requested", "queued"):
+            self.update_merge(review, status, detail=detail, merge_commit=merge_commit)
+
+    def poll_merge_queue(self):
+        for path in (self.merge_queue / "results").glob("*.json"):
+            try:
+                result = read_json(path)
+                with self.condition:
+                    self.apply_merge_result(result)
+            except (APIError, ValueError, KeyError, RecursionError):
+                print(f"devhub: invalid merge result {path.name}", file=sys.stderr)
+            except OSError as error:
+                print(f"devhub: cannot process merge result {path.name}: {error}", file=sys.stderr)
+                continue
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as error:
+                print(f"devhub: cannot remove merge result {path.name}: {error}", file=sys.stderr)
+        with self.condition:
+            for review in list(self.reviews.values()):
+                if review.get("approvedBy") and review["merge"]["status"] == "requested":
+                    self.queue_approval(review)
+
+    def watch_merge_queue(self, stop):
+        while not stop.is_set():
+            try:
+                self.poll_merge_queue()
+            except OSError as error:
+                print(f"devhub: cannot poll merge queue: {error}", file=sys.stderr)
+            stop.wait(2)
+
     def create_review(self, payload):
         review, images = review_metadata(payload)
         with self.condition:
             now = datetime.now(UTC)
+            if "merge" in payload:
+                merge = self.merge_request(payload["merge"], review["buildId"], iso_utc(now))
+                review["merge"] = merge
+                review["body"] += (
+                    f'\n\nApprouver = merger la PR #{merge["pullRequest"]} '
+                    f'({merge["repository"]}) au commit {merge["headSha"][:7]}.'
+                )
             while True:
                 review_id = f"r-{now:%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
                 folder = self.reviews_dir / review_id
@@ -409,13 +533,12 @@ class Store:
             try:
                 for name, data in images.items():
                     (folder / name).write_bytes(data)
-                self.reserve_seq()
-                atomic_json(folder / "review.json", review)
+                if "merge" in review:
+                    self.supersede_reviews(review["merge"], review["createdAt"])
+                self.save_review(review, "review")
             except OSError:
                 shutil.rmtree(folder)
                 raise
-            self.reviews[review_id] = review
-            self.emit("review", review)
             return dict(review)
 
     def find_review(self, review_id):
@@ -441,7 +564,7 @@ class Store:
                 raise APIError(404, "Image not found")
             return (self.reviews_dir / review_id / name).open("rb")
 
-    def close_review(self, review_id, kind, payload=None):
+    def close_review(self, review_id, kind, payload=None, login=None):
         with self.condition:
             review = self.find_review(review_id)
             if review["status"] != "open":
@@ -467,10 +590,17 @@ class Store:
                 })
             else:
                 updated.update(status="cancelled", cancelledAt=now)
-            self.reserve_seq()
-            atomic_json(self.reviews_dir / review_id / "review.json", updated)
-            self.reviews[review_id] = updated
-            self.emit(kind, updated)
+            if kind == "answer" and review.get("merge"):
+                if not login:
+                    raise APIError(403, "Tailscale identity required to answer a merge review")
+                if verdict == "approved":
+                    updated["approvedBy"] = login
+                else:
+                    updated["merge"] = {**review["merge"], "status": "declined", "updatedAt": now}
+            self.save_review(updated, kind)
+            if updated.get("approvedBy") and self.merge_queue is not None:
+                # Waiters see the queue status with the answer once this lock is released.
+                updated = self.queue_approval(updated, event=None)
             return self.public_review(updated)
 
 
@@ -584,13 +714,20 @@ class Handler(BaseHTTPRequestHandler):
             raise APIError(400, "Expected a JSON object")
         return payload
 
-    def authorize(self, phone=False):
+    def authorize(self, phone=False, *, answer=False):
+        if self.server.agent and answer:
+            raise APIError(403, "Forbidden")
+        if not self.server.agent:
+            logins = self.headers.get_all("Tailscale-User-Login", [])
+            login = logins[0].strip() if len(logins) == 1 else ""
+            if login and (login.casefold() in self.server.owners or (not self.server.owners and phone)):
+                return login
+            if answer and self.server.owners:
+                raise APIError(403, "Forbidden")
         auth = self.headers.get_all("Authorization", [])
         expected = f"Bearer {self.server.store.token}".encode("ascii")
         if len(auth) == 1 and secrets.compare_digest(auth[0].encode("latin-1"), expected):
-            return
-        if phone and self.headers.get("Tailscale-User-Login", "").strip():
-            return
+            return None
         raise APIError(403, "Forbidden")
 
     @staticmethod
@@ -609,6 +746,8 @@ class Handler(BaseHTTPRequestHandler):
         query = parse_qs(query_string, keep_blank_values=True)
         method = self.command
         if (method, raw_path) == ("GET", "/api/v1/health"):
+            if self.server.agent:
+                self.authorize()
             self.send_json({"ok": True, "seq": store.current_seq()})
             return
         if (method, raw_path) in (
@@ -659,10 +798,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_file(stream, os.fstat(stream.fileno()).st_size, "image/png")
                 return
             if method == "POST" and action in ("answer", "cancel"):
-                self.authorize(phone=action == "answer")
+                login = self.authorize(phone=action == "answer", answer=action == "answer")
                 review_id = safe_name(unquote(match[1]), "review id")
                 payload = self.json_body() if action == "answer" else None
-                self.send_json(store.close_review(review_id, action, payload))
+                self.send_json(store.close_review(review_id, action, payload, login))
                 return
         raise APIError(403, "Forbidden")
 
@@ -683,30 +822,71 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Server(ThreadingHTTPServer):
-    def __init__(self, port, root):
+    def __init__(self, port, root, *, store=None, agent=False, owners=()):
+        self.agent = agent
+        self.owners = {login.strip().casefold() for login in owners}
         super().__init__(("127.0.0.1", port), Handler, bind_and_activate=False)
         try:
             self.server_bind()
-            self.store = Store(root)
+            self.store = store if store is not None else Store(root)
             self.server_activate()
         except BaseException:
             self.server_close()
             raise
 
 
+def serve_flags(parser):
+    parser.add_argument("--port", type=int, default=PORT)
+    parser.add_argument("--data", type=Path, default=data_dir())
+    parser.add_argument("--agent-port", type=int)
+    parser.add_argument("--owner", action="append", default=[])
+    parser.add_argument("--token-file", type=Path)
+    parser.add_argument("--merge-queue", type=Path)
+    parser.add_argument("--merge-repo", action="append", default=[])
+
+
+def serve(args):
+    if any(not login.strip() for login in args.owner):
+        raise ValueError("--owner requires a nonempty login")
+    if any(not REPOSITORY.fullmatch(repo) for repo in args.merge_repo):
+        raise ValueError("--merge-repo requires OWNER/NAME")
+    store = Store(args.data, token_file=args.token_file, merge_queue=args.merge_queue,
+                  merge_repos=args.merge_repo)
+    with Server(args.port, args.data, store=store, owners=args.owner) as server:
+        with ExitStack() as stack:
+            if args.agent_port is not None:
+                agent = stack.enter_context(Server(args.agent_port, args.data, store=store, agent=True))
+                listener = threading.Thread(target=agent.serve_forever, daemon=True)
+                listener.start()
+                stack.callback(listener.join)
+                stack.callback(agent.shutdown)
+                print(f"devhub agent listener on http://127.0.0.1:{agent.server_port} "
+                      "(token only, answers disabled)", file=sys.stderr)
+            if args.merge_queue is not None:
+                stop = threading.Event()
+                watcher = threading.Thread(target=store.watch_merge_queue, args=(stop,), daemon=True)
+                watcher.start()
+                stack.callback(watcher.join)
+                stack.callback(stop.set)
+            print(f"devhub listening on http://127.0.0.1:{server.server_port}; "
+                  f"owner allowlist: {len(server.owners) or 'off'}; "
+                  f"token source: {'external file' if args.token_file else 'data directory'}; "
+                  f"merge queue: {len(store.merge_repos) if args.merge_queue else 'off'}"
+                  f"{' allowlisted repositories' if args.merge_queue else ''}", file=sys.stderr)
+            server.serve_forever()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    serve = commands.add_parser("serve")
-    serve.add_argument("--port", type=int, default=PORT)
-    serve.add_argument("--data", type=Path, default=data_dir())
+    serve_flags(commands.add_parser("serve"))
     args = parser.parse_args()
     try:
-        with Server(args.port, args.data) as server:
-            print(f"devhub listening on http://127.0.0.1:{server.server_port}", file=sys.stderr)
-            server.serve_forever()
+        serve(args)
     except KeyboardInterrupt:
         pass
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"devhub: {error}\n")
 
 
 if __name__ == "__main__":
