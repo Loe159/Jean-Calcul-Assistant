@@ -23,3 +23,5 @@ e2e-artifacts/
 __pycache__/
 
 .kotlin/
+# Mastra Factory plans and notes
+.artifacts/

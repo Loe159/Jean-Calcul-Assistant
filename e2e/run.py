@@ -218,15 +218,18 @@ def main():
             '--no-configuration-cache', '--max-workers=1',
             '-Dorg.gradle.jvmargs=-Xmx2500m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8']
         gradle_env = env.copy()
-        if not os.access(sdk, os.W_OK):
-            writable_sdk = Path.home() / 'Android' / 'Sdk'
-            if not writable_sdk.is_dir() or not os.access(writable_sdk, os.W_OK):
-                raise RuntimeError('Gradle requires a writable Android SDK; see e2e/README.md')
+        writable_sdk = Path.home() / 'Android' / 'Sdk'
+        if os.access(sdk, os.W_OK):
+            report['gradle_sdk'] = 'ANDROID_HOME'
+        elif writable_sdk.is_dir() and os.access(writable_sdk, os.W_OK):
             gradle_env['ANDROID_HOME'] = str(writable_sdk)
             gradle_env['ANDROID_SDK_ROOT'] = str(writable_sdk)
             report['gradle_sdk'] = 'writable local SDK'
+        elif 'aapt2FromMavenOverride' in env.get('GRADLE_OPTS', ''):
+            # `nix develop` points AGP at the Nix aapt2: the read-only SDK builds fine.
+            report['gradle_sdk'] = 'read-only Nix SDK'
         else:
-            report['gradle_sdk'] = 'ANDROID_HOME'
+            raise RuntimeError('Gradle requires a writable Android SDK or `nix develop`; see e2e/README.md')
         build_tasks = ('assembleDebug', 'assembleDebugAndroidTest', 'testDebugUnitTest', 'lintDebug')
         report['technical'].update(status='FAIL', build='RUNNING', jvm_tests='NOT_RUN', lint='NOT_RUN')
         save()
