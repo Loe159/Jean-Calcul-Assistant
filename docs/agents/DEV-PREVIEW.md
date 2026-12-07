@@ -5,7 +5,7 @@
 Use it whenever the owner has to see, feel or choose something: a screen in progress, A/B/C component variants, motion, haptics, a flow that is not finished. Headless previews (`PREVIEWS.md`) stay your own check; Preview is the owner's.
 
 ```
-Factory on minisforum ──token via 127.0.0.1:4121──▶ devhub ──approved request──▶ merge worker ──▶ GitHub PR
+Factory host ────────────token via agent port────▶ devhub ──approved request──▶ merge worker ──▶ GitHub PR
 Laptop agents ──────────Tailscale HTTPS :4120─────▶   ▲
 Owner's Preview app ────Tailscale HTTPS :4120────────┘  install, test, approve or request changes
 ```
@@ -48,22 +48,15 @@ The review verdict still determines the exit code.
 
 ## Unattended runs (Mastra Factory)
 
-1. Keep the owner's phone check in Review. Planning and Building must proceed
-   without it.
-2. At the end of Building, open the PR and run the CI-relevant checks locally.
-   Run the following command without `--wait`. Add the review ID and
-   **Test in Jean-Calcul Preview → approve to merge** to the PR description.
+Follow the [Factory checklist](FACTORY.md). Building pushes the branch and
+hands it to Self-review. After independent approval, Self-review opens the PR
+and publishes the tested commit with `--merge-pr` without `--wait`. After a
+new commit from review fixes, repeat Self-review and publish again with
+`--merge-pr` to supersede the old request.
 
-   ```sh
-   scripts/jc-preview push -m "<PR title>" --ask "<one-line what to test>" \
-     --body "<numbered steps to test on the phone, expected result, PR URL>" --merge-pr <N>
-   ```
-
-3. After any new commit on the PR, including review fixes, push again with
-   `--merge-pr` to supersede the old request.
-4. If the hub is unreachable, say so in the PR and continue.
-5. For flows and anything a single frame cannot show, run the synthetic
-   `e2e/run.py` emulator and report the results. Minisforum has KVM. See `DEVICE.md`.
+The owner's phone check happens in Review (PR). Outside Factory, the agent
+who opens the PR publishes the merge request. The Factory host has KVM for
+[synthetic flow checks](DEVICE.md).
 
 ## Owner and agent setup
 
