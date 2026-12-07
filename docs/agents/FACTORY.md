@@ -13,6 +13,11 @@ merge. Agents never approve on the owner's behalf or merge.
   nix develop -c python3 scripts/check-product-text.py
   ```
 
+- [ ] Run one Gradle client at a time per checkout: `scripts/preview`,
+  `scripts/jc-preview` and `e2e/run.py` start Gradle too. Concurrent runs
+  time out on the configuration-cache lock and can leave a broken entry
+  (`Reusing configuration cache` then `.strings.work.bin (No such file or
+  directory)`). Rerun once with `--no-configuration-cache` before reporting FAIL.
 - [ ] Narrow the checks when the diff justifies it. Record the reason and
   report each check as PASS, FAIL or NOT_RUN with the command and result.
   For changes to the e2e or preview publishing scripts, also run
