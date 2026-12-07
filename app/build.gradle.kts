@@ -176,6 +176,10 @@ android {
                 "http.nonProxyHosts", "javax.net.ssl.trustStore", "javax.net.ssl.trustStorePassword").forEach { key ->
                 System.getProperty(key)?.let { value -> testTask.systemProperty(key, value) }
             }
+            // Maven Central answers 429 to GitHub runners for these large jars; Google's mirror does not.
+            testTask.systemProperty("robolectric.dependency.repo.url",
+                System.getProperty("robolectric.dependency.repo.url")
+                    ?: "https://maven-central.storage-download.googleapis.com/maven2")
             testTask.jvmArgs(
                 "--add-opens=java.base/java.lang=ALL-UNNAMED",
                 "--add-opens=java.base/java.util=ALL-UNNAMED",
