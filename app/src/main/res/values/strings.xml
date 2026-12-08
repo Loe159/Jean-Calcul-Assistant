@@ -1414,8 +1414,19 @@
     <string name="food_scan_suggested_name">Nom du nouveau produit</string>
     <string name="food_scan_conflict">Ce code-barres est déjà associé à un autre produit.</string>
     <string name="action_confirmation_title">Confirmer l\'action</string>
-    <string name="action_confirmation_accept">Accepter</string>
     <string name="action_confirmation_decline">Refuser</string>
     <string name="action_confirmation_cancel">Annuler</string>
-    <string name="action_confirmation_fingerprint">Empreinte requise</string>
+    <string name="action_confirmation_allow">Autoriser</string>
+    <string name="action_confirmation_asks">Jean-Calcul demande</string>
+    <string name="action_confirmation_sensitive">Action sensible</string>
+    <string name="action_confirmation_use_code">Utiliser le code</string>
+    <string name="action_confirmation_fp_idle">Pose ton doigt sur le capteur</string>
+    <string name="action_confirmation_fp_idle_hint">Ton empreinte ne quitte pas l\'appareil.</string>
+    <string name="action_confirmation_fp_scan">Lecture en cours…</string>
+    <string name="action_confirmation_fp_fail">Empreinte non reconnue</string>
+    <string name="action_confirmation_fp_fail_hint">Réessaie, ou utilise le code de l\'appareil.</string>
+    <string name="action_confirmation_fp_lock">Capteur verrouillé</string>
+    <string name="action_confirmation_fp_lock_hint">Trop d\'essais. Utilise le code de l\'appareil.</string>
+    <string name="action_confirmation_fp_none">Aucune empreinte enregistrée</string>
+    <string name="action_confirmation_fp_none_hint">Ajoute une empreinte dans les réglages d\'Android pour autoriser ce type d\'action.</string>
 </resources>

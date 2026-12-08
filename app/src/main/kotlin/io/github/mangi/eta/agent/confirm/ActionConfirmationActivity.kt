@@ -14,25 +14,23 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.res.stringResource
 import io.github.mangi.eta.R
 import io.github.mangi.eta.data.model.AppearanceSettings
 import io.github.mangi.eta.ui.app.AgentAppTheme
-import io.github.mangi.eta.ui.components.coui.CouiConfirmDialog
-import io.github.mangi.eta.ui.components.coui.CouiScaffoldPage
 import io.github.mangi.eta.ui.preview.CouiPhonePreviews
 import io.github.mangi.eta.ui.preview.CouiPreviewTheme
 import io.github.mangi.eta.ui.preview.CouiStressPreviews
 import io.github.mangi.eta.ui.preview.previewAction
 
 /**
- * Translucent popup asking the user to confirm one sensitive agent action. Accepter is enough for a
- * [ActionRisk.LOW] action; a [ActionRisk.HIGH] one also needs the fingerprint (or the device PIN when none is enrolled).
+ * Bottom sheet asking the user to confirm one sensitive agent action. Accepter is enough for a
+ * [ActionRisk.LOW] action; a [ActionRisk.HIGH] one is authorized by the fingerprint alone (device PIN as fallback).
  */
 class ActionConfirmationActivity : ComponentActivity() {
     private var requestId: String? = null
     private var request by mutableStateOf<ConfirmationRequest?>(null)
-    private var verifying by mutableStateOf(false)
+    private var fingerprint by mutableStateOf(FingerprintState.Idle)
+    private var verifying = false
     private var answered = false
     private var biometricCancel: CancellationSignal? = null
 
@@ -43,6 +41,7 @@ class ActionConfirmationActivity : ComponentActivity() {
             finish()
             return
         }
+        startVerification()
         lifecycleScope.launch {
             // The request ended (timeout, run over): close instead of leaving a popup nobody listens to.
             ActionConfirmation.current()?.active?.collect { active ->
@@ -56,11 +55,13 @@ class ActionConfirmationActivity : ComponentActivity() {
             AgentAppTheme(appearance = AppearanceSettings(), applyInterfaceScale = false) {
                 val current = request
                 if (current != null) {
-                    ActionConfirmationDialog(
+                    ActionConfirmationScreen(
                         request = current,
-                        verifying = verifying,
-                        onAccept = ::accept,
-                        onDecline = { answer(ConfirmationDecision.DECLINED) },
+                        fingerprint = fingerprint,
+                        onAllow = { answer(ConfirmationDecision.APPROVED) },
+                        onDeny = { answer(ConfirmationDecision.DECLINED) },
+                        onRetry = { verifyUser(credentialOnly = false) },
+                        onUseCode = { verifyUser(credentialOnly = true) },
                     )
                 }
             }
@@ -73,7 +74,8 @@ class ActionConfirmationActivity : ComponentActivity() {
         setIntent(intent)
         biometricCancel?.cancel()
         verifying = false
-        if (!bind(intent)) finish()
+        fingerprint = FingerprintState.Idle
+        if (!bind(intent)) finish() else startVerification()
     }
 
     private fun bind(intent: Intent): Boolean {
@@ -83,33 +85,33 @@ class ActionConfirmationActivity : ComponentActivity() {
         return request != null
     }
 
-    private fun accept() {
-        val current = request ?: return
-        if (current.risk == ActionRisk.LOW) answer(ConfirmationDecision.APPROVED) else verifyUser()
+    /** A sensitive action opens the system prompt on its own: the fingerprint is the only way to allow it. */
+    private fun startVerification() {
+        if (request?.risk == ActionRisk.HIGH) verifyUser(credentialOnly = false)
     }
 
-    private fun verifyUser() {
+    private fun verifyUser(credentialOnly: Boolean) {
         if (verifying) return
         val strong = BiometricManager.Authenticators.BIOMETRIC_STRONG
         val credential = BiometricManager.Authenticators.DEVICE_CREDENTIAL
         val canStrong = getSystemService(BiometricManager::class.java)
             ?.canAuthenticate(strong) == BiometricManager.BIOMETRIC_SUCCESS
         val canCredential = getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
-        if (!canStrong && !canCredential) {
-            answer(ConfirmationDecision.DECLINED)
+        val useCredential = canCredential && (credentialOnly || !canStrong)
+        if (!canStrong && !useCredential) {
+            fingerprint = FingerprintState.None
             return
         }
         verifying = true
+        fingerprint = FingerprintState.Scanning
         val builder = BiometricPrompt.Builder(this)
             .setTitle(getString(R.string.action_confirmation_title))
             .setDescription(request?.summary.orEmpty())
-        if (canStrong) {
-            builder.setAllowedAuthenticators(if (canCredential) strong or credential else strong)
-            if (!canCredential) builder.setNegativeButton(getString(R.string.action_confirmation_cancel), mainExecutor) { _, _ ->
-                answer(ConfirmationDecision.DECLINED)
-            }
-        } else {
+        if (useCredential) {
             builder.setAllowedAuthenticators(credential)
+        } else {
+            builder.setAllowedAuthenticators(strong)
+            builder.setNegativeButton(getString(R.string.action_confirmation_cancel), mainExecutor) { _, _ -> }
         }
         val signal = CancellationSignal().also { biometricCancel = it }
         builder.build().authenticate(signal, mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
@@ -117,8 +119,20 @@ class ActionConfirmationActivity : ComponentActivity() {
                 answer(ConfirmationDecision.APPROVED)
             }
 
+            override fun onAuthenticationFailed() {
+                fingerprint = FingerprintState.Failed
+            }
+
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
-                answer(ConfirmationDecision.DECLINED)
+                verifying = false
+                fingerprint = when (errorCode) {
+                    BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
+                    BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> FingerprintState.Locked
+                    BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS,
+                    BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT,
+                    BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE -> FingerprintState.None
+                    else -> if (fingerprint == FingerprintState.Failed) FingerprintState.Failed else FingerprintState.Idle
+                }
             }
         })
     }
@@ -141,59 +155,3 @@ class ActionConfirmationActivity : ComponentActivity() {
 
 }
 
-@androidx.compose.runtime.Composable
-internal fun ActionConfirmationDialog(
-    request: ConfirmationRequest,
-    verifying: Boolean,
-    onAccept: () -> Unit,
-    onDecline: () -> Unit,
-) {
-    val high = request.risk == ActionRisk.HIGH
-    val message = if (high) {
-        request.summary + "\n\n" + stringResource(R.string.action_confirmation_fingerprint)
-    } else {
-        request.summary
-    }
-    CouiScaffoldPage(
-        title = stringResource(R.string.action_confirmation_title),
-        onBack = onDecline,
-        compactTitle = true,
-        overlay = {
-            CouiConfirmDialog(
-                visible = true,
-                title = stringResource(R.string.action_confirmation_title),
-                message = message,
-                confirmText = stringResource(R.string.action_confirmation_accept),
-                onConfirm = onAccept,
-                onDismissRequest = onDecline,
-                cancelText = stringResource(R.string.action_confirmation_decline),
-                confirmEnabled = !verifying,
-                destructive = high,
-            )
-        },
-    ) {}
-}
-
-@CouiPhonePreviews
-@CouiStressPreviews
-@androidx.compose.runtime.Composable
-private fun ActionConfirmationLowPreview() = CouiPreviewTheme {
-    ActionConfirmationDialog(
-        request = ConfirmationRequest("Créer l'événement « Dentiste » mardi 2 déc. 14:00", ActionRisk.LOW),
-        verifying = false,
-        onAccept = previewAction("onAccept"),
-        onDecline = previewAction("onDecline"),
-    )
-}
-
-@CouiPhonePreviews
-@CouiStressPreviews
-@androidx.compose.runtime.Composable
-private fun ActionConfirmationHighPreview() = CouiPreviewTheme {
-    ActionConfirmationDialog(
-        request = ConfirmationRequest("Supprimer l'alarme de 07:00", ActionRisk.HIGH),
-        verifying = false,
-        onAccept = previewAction("onAccept"),
-        onDecline = previewAction("onDecline"),
-    )
-}
