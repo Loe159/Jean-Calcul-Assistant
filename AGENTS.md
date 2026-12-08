@@ -35,11 +35,11 @@ NixOS host: there is no JDK or python3 on the bare `PATH`; everything runs in th
 ```sh
 nix develop -c ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug   # JDK 25, SDK 37
 scripts/preview render <Preview>      # headless UI check (enters nix develop itself)
-nix develop -c python3 e2e/run.py --run-id <topic> --attempt 1   # synthetic emulator, see DEVICE.md
+nix develop -c ./gradlew -Pjeancalcul.emulator=true :app:assembleDebug   # x86_64 APK for an emulator, see DEVICE.md
 ```
 
 - Don't pipe `./gradlew -q` through grep outside `nix develop`: "JAVA_HOME is not set" looks like a clean build.
-- `-Pjeancalcul.emulator=true` builds the x86_64 test variant (no ARM64 PTY/root validation). The distributed APK is ARM64, Android 13+.
+- `-Pjeancalcul.emulator=true` builds the x86_64 emulator variant (no ARM64 PTY/root validation, no update check). The distributed APK is ARM64, Android 13+.
 - Product tests: `:app:testDebugUnitTest --tests 'io.github.mangi.eta.product.*'`.
 - Report real results: PASS/FAIL/NOT_RUN per check, which device or renderer produced visual evidence, what was not verified. Green CI is not visual validation.
 

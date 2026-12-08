@@ -12,7 +12,6 @@ local.properties
 .cxx/
 .externalNativeBuild/
 captures-private/
-e2e-artifacts/
 *.keystore
 *.jks
 

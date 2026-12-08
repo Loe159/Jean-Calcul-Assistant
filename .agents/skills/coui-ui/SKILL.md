@@ -60,7 +60,7 @@ Ask the owner (structured question) only for decisions that are genuinely theirs
 
 ## 4. Device-only aspects
 
-Motion, haptics, blur, IME, insets, back gestures, overlays over other apps: check on the synthetic emulator (`docs/agents/DEVICE.md`) when the change touches them, otherwise list them as NOT VERIFIED. Never touch the owner's phone unless asked.
+Motion, haptics, blur, IME, insets, back gestures, overlays over other apps: walk them on an emulator (`docs/agents/DEVICE.md`) when the change touches them, otherwise list them as NOT VERIFIED. Never touch the owner's phone unless asked.
 
 ## 5. Present to the owner
 

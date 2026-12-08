@@ -4,7 +4,7 @@ Audit du 14 novembre 2026. ETA : `83a25e71eed1e5d8dadbd330362e3999b46595d9` (ver
 
 Les deux dépôts sont clonés. Branche locale de travail : `audit/eta-inventory`, issue de `feature/jean-calcul-v2-foundation`. Aucun code applicatif modifié, aucune reprise ETA encore effectuée, aucun push.
 
-La référence existante de Jean-Calcul (`e2e/references.json`) épingle ETA `4101bc700be7c13b7b72f85a59c1c320f2183c04` comme inspiration visuelle. Le présent inventaire porte sur le code ETA actuel cloné, plus riche. Les anciennes exclusions V2 ne sont pas utilisées pour retirer des options de cette liste : la nouvelle demande est de choisir librement les fonctions ETA à reprendre.
+L’ancienne référence visuelle de Jean-Calcul épinglait ETA `4101bc700be7c13b7b72f85a59c1c320f2183c04` comme inspiration visuelle. Le présent inventaire porte sur le code ETA actuel cloné, plus riche. Les anciennes exclusions V2 ne sont pas utilisées pour retirer des options de cette liste : la nouvelle demande est de choisir librement les fonctions ETA à reprendre.
 
 ## Comment choisir
 
