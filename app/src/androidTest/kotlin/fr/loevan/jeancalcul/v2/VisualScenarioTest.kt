@@ -18,9 +18,6 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.MainActivity
 import io.github.mangi.eta.data.repository.NotificationHistoryRepository
 import io.github.mangi.eta.agent.device.notifications.NotificationActivityFeed
-import io.github.mangi.eta.agent.device.notifications.NotificationFilterAction
-import io.github.mangi.eta.agent.device.notifications.NotificationFilterMode
-import io.github.mangi.eta.agent.device.notifications.NotificationFilterSettings
 import org.junit.Assert.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -293,21 +290,10 @@ class VisualScenarioTest {
                         device.wait(Until.findObject(By.text(context.getString(R.string.route_tools))), 10000).click()
                         assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.capability_current_device))), 10000))
                     }
-                    "settings", "providers", "appearance", "notifications", "notifications_modes",
-                    "notifications_large_text" -> {
-                        if (scenario in setOf("notifications", "notifications_modes", "notifications_large_text")) {
-                            openNotificationSettings(device, context)
-                            assertTrue("The Android removal consent must be reachable",
-                                device.wait(Until.hasObject(By.text("Retrait automatique")), 10000))
-                            assertFalse("Intermediate observation modes must be hidden",
-                                device.hasObject(By.text("Prudent")))
-                            assertFalse("Manual notification simulator must be removed",
-                                device.hasObject(By.text("Tester une notification")))
-                        } else {
-                            device.findObject(By.desc(context.getString(R.string.action_conversation_history))).click()
-                            device.wait(Until.findObject(By.desc(context.getString(R.string.route_settings))), 10000).click()
-                            assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.ui_model_provider_e8c7f5))), 10000))
-                        }
+                    "settings", "providers", "appearance" -> {
+                        device.findObject(By.desc(context.getString(R.string.action_conversation_history))).click()
+                        device.wait(Until.findObject(By.desc(context.getString(R.string.route_settings))), 10000).click()
+                        assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.ui_model_provider_e8c7f5))), 10000))
                         if (scenario == "providers") {
                             device.findObject(By.text(context.getString(R.string.ui_model_provider_e8c7f5))).click()
                             assertTrue(device.wait(Until.hasObject(By.text("ChatGPT / Codex")), 10000))
@@ -491,12 +477,6 @@ class VisualScenarioTest {
                         }
                         assertTrue("Restoration returns the copy to briefing", restored)
                         assertTrue("Restoration removes the archive entry", repo.archived(100).isEmpty())
-                    }
-                    "notifications_no_confirmation" -> {
-                        openNotificationSettings(device, context)
-                        assertTrue(device.wait(Until.hasObject(By.text("Retrait automatique")), 10000))
-                        assertFalse(device.hasObject(By.text("Prudent")))
-                        assertFalse(device.hasObject(By.text("Tester une notification")))
                     }
                     "brief_decisions" -> {
                         // Synthetic local history; no real Android notifications

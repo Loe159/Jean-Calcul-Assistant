@@ -4,7 +4,7 @@ Headless previews (`docs/agents/PREVIEWS.md`) are the default visual check. Go t
 
 ## 1. Synthetic emulator (default device)
 
-`e2e/run.py` creates its **own blank AVD** (API 35, x86_64, no account, network cut), builds the `-Pjeancalcul.emulator=true` variant, runs the instrumented scenarios and captures PNGs with SHA-256 hashes. Details: `e2e/README.md`. The Factory host has KVM. Run the synthetic emulator for flow changes there.
+`e2e/run.py` creates its **own blank AVD** (API 35, x86_64, no account, network cut). It builds the app and instrumentation APKs with `-Pjeancalcul.emulator=true`, runs the scenarios and captures PNGs with SHA-256 hashes. Add `--with-gates` to run JVM unit tests and lint before boot. Run flow checks on the Factory host with KVM. See [the e2e guide](../../e2e/README.md).
 
 ```sh
 nix develop -c python3 e2e/run.py --run-id <issue-or-topic> --attempt 1   # add --software-emulator without KVM

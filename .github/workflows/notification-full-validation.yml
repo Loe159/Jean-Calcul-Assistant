@@ -48,7 +48,7 @@ jobs:
       - name: Set up isolated Android emulator and run technical e2e
         run: |
           sudo chmod a+rw /dev/kvm
-          python3 e2e/run.py --run-id notifications_modes23 --attempt 1
+          python3 e2e/run.py --run-id notifications_modes23 --attempt 1 --with-gates
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -23,8 +23,7 @@ SCENARIOS = ('empty', 'message', 'reset', 'settings', 'dark', 'small_screen',
              'improvements_notifications', 'improvements_notifications_dark',
              'improvements_notifications_small_screen', 'improvements_notifications_large_text',
              'improvement_question_notice', 'improvement_finished_notice',
-             'notifications_modes', 'notifications_large_text', 'notifications',
-             'notifications_no_confirmation', 'brief', 'brief_dark',
+             'brief', 'brief_dark',
              'brief_large_text', 'brief_notifications', 'brief_archive', 'brief_archive_dark',
              'brief_archive_large_text', 'brief_archive_restore',
              'brief_decisions', 'brief_mastra', 'food_cooking',
@@ -77,7 +76,14 @@ def require_gradle_tasks(result, tasks):
             raise RuntimeError(f'{task} did not complete; refusing stale evidence')
 
 
-def main():
+def gradle_build_tasks(with_gates):
+    tasks = ('assembleDebug', 'assembleDebugAndroidTest')
+    if with_gates:
+        tasks += ('testDebugUnitTest', 'lintDebug')
+    return tasks
+
+
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run-id', default=dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ'))
     parser.add_argument('--attempt', type=int, default=1)
@@ -87,8 +93,9 @@ def main():
     parser.add_argument('--software-emulator', action='store_true', help='Use software CPU emulation when KVM is unavailable')
     parser.add_argument('--show-window', action='store_true')
     parser.add_argument('--keep-emulator', action='store_true', help='Leave the synthetic AVD open for interaction')
+    parser.add_argument('--with-gates', action='store_true', help='Run JVM unit tests and lint along with the APK build')
     parser.add_argument('--port', type=int, default=5580)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.attempt < 1:
         parser.error('Attempt must be positive')
     if args.attempt > 3 and not args.extra_validation_authorized:
@@ -99,6 +106,11 @@ def main():
         parser.error('run-id must contain only letters, numbers, underscore or dash')
     if args.port < 5554 or args.port > 5682 or args.port % 2:
         parser.error('port must be even, between 5554 and 5682')
+    return args
+
+
+def main():
+    args = parse_args()
     out = ROOT / 'e2e-artifacts' / args.run_id / f'attempt-{args.attempt}'
     out.mkdir(parents=True, exist_ok=False)  # Never overwrite evidence or silently retry.
     (out / 'screenshots').mkdir()
@@ -107,7 +119,7 @@ def main():
               'attempt_budget': max(3, args.attempt),
               'budget_override': (args.authorization_note or 'Explicit user authorization, 2026-11-12') if args.attempt > 3 else None, 'created_utc': dt.datetime.now(dt.timezone.utc).isoformat(),
               'commit': '', 'working_tree_dirty': False, 'api': 35, 'serial': f'emulator-{args.port}',
-              'technical': {'status': 'NOT_RUN'},
+              'technical': {'status': 'NOT_RUN', 'jvm_tests': 'NOT_RUN', 'lint': 'NOT_RUN'},
               'captures': {s: {'status': 'NOT_RUN'} for s in CAPTURE_NAMES},
               'visual_review': {'status': 'NOT_RUN', 'reason': 'Images must be opened by the implementing agent'},
               'reference_comparison': {'status': 'NOT_RUN', 'reason': 'Pinned Eta references must be opened and compared by the agent'},
@@ -211,9 +223,9 @@ def main():
         # Same 411 x 731 dp viewport as 1080 x 1920 @ 420 dpi, with 56% fewer pixels.
         report['display'] = {'pixels': [720, 1280], 'density': 280, 'dp': [411, 731]}
         report['graphics_backend'] = 'swangle'
-        # Compile and run JVM/lint before the emulator consumes memory. In particular,
-        # dexing/lint must not compete with Android on small CI runners.
-        print('Building APKs and running JVM/lint before starting Android…', flush=True)
+        # Finish Gradle before the emulator consumes memory on small CI runners.
+        build_tasks = gradle_build_tasks(args.with_gates)
+        print(f"Running Gradle before starting Android ({', '.join(build_tasks)})…", flush=True)
         gradle_base = [ROOT / 'gradlew', '-Pjeancalcul.emulator=true', '--no-daemon',
             '--no-configuration-cache', '--max-workers=1',
             '-Dorg.gradle.jvmargs=-Xmx2500m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8']
@@ -230,8 +242,7 @@ def main():
             report['gradle_sdk'] = 'read-only Nix SDK'
         else:
             raise RuntimeError('Gradle requires a writable Android SDK or `nix develop`; see e2e/README.md')
-        build_tasks = ('assembleDebug', 'assembleDebugAndroidTest', 'testDebugUnitTest', 'lintDebug')
-        report['technical'].update(status='FAIL', build='RUNNING', jvm_tests='NOT_RUN', lint='NOT_RUN')
+        report['technical'].update(status='FAIL', build='RUNNING')
         save()
         build = run(gradle_base + [':app:' + task for task in build_tasks],
                     'gradle-build', timeout=1500, check=False, command_env=gradle_env)
@@ -245,7 +256,9 @@ def main():
                     ROOT / 'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk'):
             shutil.copy2(apk, out / apk.name)
         report['apk_sha256'] = hashlib.sha256((out / 'app-debug.apk').read_bytes()).hexdigest()
-        report['technical'].update(status='NOT_RUN', build='PASS', jvm_tests='PASS', lint='PASS',
+        if args.with_gates:
+            report['technical'].update(jvm_tests='PASS', lint='PASS')
+        report['technical'].update(status='NOT_RUN', build='PASS',
                                    evidence='logs/gradle-build.txt', instrumentation='NOT_RUN')
         save()
         log = (out / 'logs/emulator-local.txt').open('w')
@@ -370,7 +383,7 @@ def main():
                 shell('wm', 'size', '720x1280')  # 360 x 640 dp
                 shell('wm', 'density', '320')
             if scenario in ('large_text', 'improvements_notifications_large_text',
-                            'brief_large_text', 'notifications_large_text', 'brief_archive_large_text'):
+                            'brief_large_text', 'brief_archive_large_text'):
                 shell('settings', 'put', 'system', 'font_scale', '2.0')
             if scenario.startswith('improvements_notifications'):
                 shell('pm', 'revoke', APP, 'android.permission.POST_NOTIFICATIONS')

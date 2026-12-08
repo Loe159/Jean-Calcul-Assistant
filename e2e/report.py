@@ -5,7 +5,6 @@ import hashlib
 import html
 import json
 from pathlib import Path
-from run import SCENARIOS
 
 
 def visual_result(directory, capture, review):
@@ -73,8 +72,9 @@ Android API {report['api']} ; émulateur `{report['serial']}` ; données synthé
 
 | Critère | Statut |
 | --- | --- |
-| Tâches Gradle build/lint et instrumentation Compose | {report['technical']['status']} |
-| Tests JVM réellement exécutés | {report['technical'].get('jvm_tests', 'NOT_RUN')} |
+| Validation technique | {report['technical']['status']} |
+| Tests JVM | {report['technical'].get('jvm_tests', 'NOT_RUN')} |
+| Lint | {report['technical'].get('lint', 'NOT_RUN')} |
 | Revue visuelle native des états normaux | {visual} |
 | Détection du défaut volontaire | {regression} |
 | Comparaison aux références Eta sélectionnées par l’utilisateur | {reference_status} |
