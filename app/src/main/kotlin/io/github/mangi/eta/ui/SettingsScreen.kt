@@ -491,8 +491,8 @@ private fun SettingsPageContent(
             CardListGroup {
                 item {
                     ArrowPreference(
-                        title = "Notifications intelligentes",
-                        summary = "Classification locale · modes et règles",
+                        title = "Brief Me",
+                        summary = "Connexion, cartes, tri et historique",
                         startAction = { Icon(imageVector = Icons.Rounded.FilterAlt, contentDescription = null, modifier = Modifier.size(24.dp), tint = SettingsIconColors.Blue) },
                         onClick = { onNavigate(AppRoute.IntelligentNotifications) },
                     )

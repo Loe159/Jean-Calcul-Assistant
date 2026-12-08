@@ -1,26 +1,18 @@
 package io.github.mangi.eta.ui.screens.home.brief
 
 import android.content.Context
-import androidx.core.content.edit
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.lazy.LazyColumn
+import android.content.SharedPreferences
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.res.stringResource
+import androidx.core.content.edit
 import io.github.mangi.eta.R
-import androidx.compose.ui.unit.DpSize
-import androidx.compose.ui.unit.dp
-import io.github.mangi.eta.ui.components.coui.CouiTopAppBarIconButton
+import io.github.mangi.eta.ui.components.coui.PreferenceSection
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.Icon
-import io.github.suqi8.coui.kmp.icon.COUIIcons
-import io.github.suqi8.coui.kmp.icon.basic.Close
-import io.github.suqi8.coui.kmp.icon.extended.Filter
-import io.github.suqi8.coui.kmp.overlay.OverlayBottomSheet
-import io.github.suqi8.coui.kmp.preference.ArrowPreference
-import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
 
 internal class BriefVisibilityPreferences(context: Context) {
@@ -45,87 +37,58 @@ internal class BriefVisibilityPreferences(context: Context) {
         preferences.edit { putBoolean(PREVIEWS_EXPANDED, expanded) }
     }
 
+    @Composable
+    fun observeVisibility(): State<BriefVisibility> {
+        fun read() = BriefVisibility(hiddenCards(), foodCardsVisible())
+        val state = remember(this) { mutableStateOf(read()) }
+        DisposableEffect(this) {
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> state.value = read() }
+            preferences.registerOnSharedPreferenceChangeListener(listener)
+            state.value = read()
+            onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+        }
+        return state
+    }
+
     private companion object {
         const val PREVIEWS_EXPANDED = "previews_expanded"
     }
 }
 
+internal data class BriefVisibility(val hiddenCards: Set<BriefCardId>, val foodCardsVisible: Boolean)
+
 @Composable
-internal fun BriefCustomization(
-    show: Boolean,
-    hiddenCards: Set<BriefCardId>,
+internal fun BriefCustomizationRows(
+    visibility: BriefVisibility,
     hasCarSession: Boolean,
+    showFoodSwitch: Boolean,
     onVisibilityChange: (BriefCardId, Boolean) -> Unit,
-    onDismiss: () -> Unit,
-    onManageFiltering: () -> Unit,
-    foodCardsVisible: Boolean? = null,
-    onFoodCardsVisibilityChange: (Boolean) -> Unit = {},
+    onFoodCardsVisibilityChange: (Boolean) -> Unit,
 ) {
-    OverlayBottomSheet(
-        show = show,
-        title = BriefSettingsLabel,
-        onDismissRequest = onDismiss,
-        startAction = {
-            CouiTopAppBarIconButton(COUIIcons.Basic.Close, "Fermer", onDismiss)
-        },
-        showDragHandle = true,
-        insideMargin = DpSize(16.dp, 0.dp),
-    ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(bottom = 16.dp),
-        ) {
-            val (previewCards, realCards) = BriefCardId.entries.partition { it.isPreview(hasCarSession) }
-            item {
-                CardListGroup {
-                    if (foodCardsVisible != null) {
-                        item {
-                            SwitchPreference(
-                                title = stringResource(R.string.food_brief_customization),
-                                checked = foodCardsVisible,
-                                onCheckedChange = onFoodCardsVisibilityChange,
-                            )
-                        }
-                    }
-                    realCards.forEach { card ->
-                        item {
-                            SwitchPreference(
-                                title = card.title,
-                                checked = card !in hiddenCards,
-                                onCheckedChange = { onVisibilityChange(card, it) },
-                                startAction = { Icon(card.icon, null, tint = briefTintedLabel(card.tint())) },
-                            )
-                        }
-                    }
-                }
+    val (previews, cards) = BriefCardId.entries.partition { it.isPreview(hasCarSession) }
+    val cardSwitch: @Composable (BriefCardId) -> Unit = { card ->
+        SwitchPreference(
+            title = card.title,
+            checked = card !in visibility.hiddenCards,
+            onCheckedChange = { onVisibilityChange(card, it) },
+            startAction = { Icon(card.icon, null, tint = briefTintedLabel(card.tint())) },
+        )
+    }
+    PreferenceSection(title = "Cartes") {
+        CardListGroup {
+            if (showFoodSwitch) item {
+                SwitchPreference(
+                    title = stringResource(R.string.food_brief_customization),
+                    checked = visibility.foodCardsVisible,
+                    onCheckedChange = onFoodCardsVisibilityChange,
+                )
             }
-            item { PreferenceCategory(title = "Aperçus") }
-            item {
-                CardListGroup {
-                    previewCards.forEach { card ->
-                        item {
-                            SwitchPreference(
-                                title = card.title,
-                                checked = card !in hiddenCards,
-                                onCheckedChange = { onVisibilityChange(card, it) },
-                                startAction = { Icon(card.icon, null, tint = briefTintedLabel(card.tint())) },
-                            )
-                        }
-                    }
-                }
-            }
-            item {
-                CardListGroup {
-                    item {
-                        ArrowPreference(
-                            title = "Notifications intelligentes",
-                            startAction = { Icon(COUIIcons.Filter, null) },
-                            onClick = onManageFiltering,
-                        )
-                    }
-                }
-            }
+            cards.forEach { card -> item(key = card.key) { cardSwitch(card) } }
+        }
+    }
+    if (previews.isNotEmpty()) PreferenceSection(title = "Aperçus") {
+        CardListGroup {
+            previews.forEach { card -> item(key = card.key) { cardSwitch(card) } }
         }
     }
 }

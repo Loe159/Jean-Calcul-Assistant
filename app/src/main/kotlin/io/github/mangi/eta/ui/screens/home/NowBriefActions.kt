@@ -73,7 +73,7 @@ internal fun rememberBriefActionController(
                 command: String, fingerprint: String? = null, details: ActionDetails? = null) {
         val pairing = MastraConnection.load(context)
         if (pairing == null) {
-            dialog = ActionDialog.Notice(label, "Homelab non configuré. Réglages → Notifications intelligentes → Homelab.")
+            dialog = ActionDialog.Notice(label, "Homelab non configuré. Paramètres → Brief Me → Connexion.")
             return
         }
         dialog = ActionDialog.Working(label)

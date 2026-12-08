@@ -4,7 +4,7 @@ import org.json.JSONObject
 
 /** Read-only presentation of the homelab's explicit preferences (the homelab owns them). */
 internal object HomelabPreferences {
-    private val priorities = mapOf("NOW" to "Maintenant", "TODAY" to "Aujourd'hui", "LOW" to "Sans importance")
+    private val priorities = mapOf("NOW" to "À traiter maintenant", "TODAY" to "À voir aujourd'hui", "LOW" to "Sans importance")
 
     fun list(pairing: MastraPairing): List<Pair<String, String>> = parse(MastraNotificationClient(pairing).preferences())
 

@@ -18,7 +18,7 @@ The filtering summary and recent activity are intentionally separate.
   The 48dp row close button and the expanded group's bulk action provide accessible
   alternatives. The action has no confirmation dialog. An on-screen Undo restores
   archived local copies and decisions. The same copies remain readable and
-  restorable in Settings → Notifications intelligentes → Archives du briefing
+  restorable in Paramètres → Brief Me → Historique
   for up to seven days.
 - Archiving changes the **local briefing view only** and never calls
   NotificationListenerService.cancelNotification. It therefore cannot silently
@@ -108,7 +108,7 @@ remains available. This means bursts might take several minutes and alerts
 outside the queue or quota are not automatically processed.
 
 On listener reconnection, up to 64 recent, still-active unclassified
-notifications can be requeued. In Settings > Notifications intelligentes,
+notifications can be requeued. Before the Mastra migration, in Settings > Notifications intelligentes,
 "Réessayer l'analyse des notifications actives" performs the same bounded
 recovery on demand. "Diagnostic de l'analyse locale" reports installation,
 listener access, power limits, queue count, daily quota and the last error

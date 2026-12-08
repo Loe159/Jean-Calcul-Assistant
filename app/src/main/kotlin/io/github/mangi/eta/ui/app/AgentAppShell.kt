@@ -109,7 +109,10 @@ internal fun AgentAppShell(
     onOpenSettings: () -> Unit,
     onOpenFoodHome: () -> Unit,
     onOpenFoodRoute: (AppRoute) -> Unit,
-    onOpenNotifications: () -> Unit,
+    briefOpen: Boolean,
+    onBriefOpenChange: (Boolean) -> Unit,
+    onCustomizeBrief: () -> Unit,
+    onSortBriefNotifications: () -> Unit,
     onOpenModelProviders: () -> Unit,
     modifier: Modifier = Modifier,
     homeTitle: String? = null,
@@ -121,11 +124,10 @@ internal fun AgentAppShell(
     onOpenCharacter: () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
-    var briefOpen by remember { mutableStateOf(false) }
     var briefNotificationPage by remember { mutableStateOf<NotificationFilter?>(null) }
     val closeBrief: () -> Unit = {
         briefNotificationPage = null
-        briefOpen = false
+        onBriefOpenChange(false)
     }
     val pageContent: @Composable () -> Unit = {
         val isHome = currentRoute is AppRoute.Home
@@ -142,7 +144,7 @@ internal fun AgentAppShell(
                     isHome -> HomeTopBar(
                         color = barColor,
                         onOpenConversationPane = onOpenConversationPane,
-                        onOpenBrief = { briefOpen = true },
+                        onOpenBrief = { onBriefOpenChange(true) },
                         onNewConversation = onNewConversation,
                     ) {
                         if (homeModelPickerState != null) {
@@ -188,7 +190,7 @@ internal fun AgentAppShell(
                 visible = isConversationPaneOpen,
                 briefVisible = briefOpen,
                 backHandlerEnabled = isCurrentRoute,
-                onOpenBrief = { briefOpen = true },
+                onOpenBrief = { onBriefOpenChange(true) },
                 onDismissBrief = closeBrief,
                 onBackFromBriefPage = if (briefNotificationPage != null) ({ briefNotificationPage = null }) else null,
                 onOpen = onOpenConversationPane,
@@ -217,7 +219,8 @@ internal fun AgentAppShell(
                         onCloseNotifications = { briefNotificationPage = null },
                         revealProgress = revealProgress,
                         onNotificationTouchChange = onItemTouchChange,
-                        onManageFiltering = onOpenNotifications,
+                        onCustomize = onCustomizeBrief,
+                        onOpenSorting = onSortBriefNotifications,
                         onOpenCarSettings = {
                             closeBrief()
                             onOpenSettings()
@@ -310,7 +313,7 @@ private fun titleForRoute(route: AppRoute?): String = when (route) {
     is AppRoute.Skills -> stringResource(R.string.route_skills)
     is AppRoute.Subagents -> "Subagent"
     is AppRoute.ConversationTitleSettings -> stringResource(R.string.conversation_title_settings_title)
-    is AppRoute.IntelligentNotifications -> "Notifications intelligentes"
+    is AppRoute.IntelligentNotifications, is AppRoute.BriefSettings -> "Brief Me"
     is AppRoute.AppImprovements -> "App improvements"
     is AppRoute.AssistantOverlaySettings -> stringResource(R.string.assistant_overlay_settings_title)
     is AppRoute.Characters -> "Characters"

@@ -2,13 +2,13 @@ package io.github.mangi.eta.ui.screens.settings
 
 import android.content.Intent
 import android.provider.Settings
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,7 +18,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -29,10 +28,12 @@ import io.github.mangi.eta.agent.device.notifications.NotificationAdaptiveSettin
 import io.github.mangi.eta.agent.device.notifications.NotificationFilterMode
 import io.github.mangi.eta.agent.device.notifications.NotificationFilterSettings
 import io.github.mangi.eta.agent.device.notifications.NotificationTopics
+import io.github.mangi.eta.agent.device.notifications.remote.HealthResponse
 import io.github.mangi.eta.agent.device.notifications.remote.HomelabPreferences
 import io.github.mangi.eta.agent.device.notifications.remote.MastraConnection
 import io.github.mangi.eta.agent.device.notifications.remote.MastraNotificationClient
 import io.github.mangi.eta.agent.device.notifications.remote.MastraNotificationSync
+import io.github.mangi.eta.data.car.MyPeugeotCarSource
 import io.github.mangi.eta.data.repository.NotificationHistoryRepository
 import io.github.mangi.eta.ui.components.coui.CouiButton
 import io.github.mangi.eta.ui.components.coui.CouiConfirmDialog
@@ -41,102 +42,65 @@ import io.github.mangi.eta.ui.components.coui.CouiScaffoldPage
 import io.github.mangi.eta.ui.components.coui.CouiTextField
 import io.github.mangi.eta.ui.components.coui.PreferenceFooter
 import io.github.mangi.eta.ui.components.coui.PreferenceSection
+import io.github.mangi.eta.ui.preview.CouiPhonePreviews
+import io.github.mangi.eta.ui.preview.CouiPreviewTheme
+import io.github.mangi.eta.ui.preview.CouiStressPreviews
+import io.github.mangi.eta.ui.screens.home.brief.BriefCardId
+import io.github.mangi.eta.ui.screens.home.brief.BriefCustomizationRows
+import io.github.mangi.eta.ui.screens.home.brief.BriefVisibility
+import io.github.mangi.eta.ui.screens.home.brief.BriefVisibilityPreferences
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.CardListGroup
-import io.github.suqi8.coui.kmp.basic.ExpandableGroupContent
 import io.github.suqi8.coui.kmp.basic.ExpandableGroupHeader
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val WORK_RULES = listOf(
-    "PR à revoir ou valider" to "Immédiat · conservée sur Android",
-    "Échec CI à corriger" to "Immédiat · conservé sur Android",
-    "Message direct d'un collègue" to "Immédiat · conservé sur Android",
-    "Tâche ChatGPT ou Codex terminée" to "Ce soir · dans le briefing",
-    "Build ou déploiement réussi" to "Ce soir · dans le briefing",
-    "Commentaire automatique d'un bot" to "Indésirable · replié dans le briefing",
-    "Activité répétitive des bots" to "Indésirable · repliée dans le briefing",
-)
-
-private val AGENDA_RULES = listOf(
-    "Rendez-vous aujourd'hui" to "Immédiat · conservé sur Android",
-    "Changement ou annulation" to "Immédiat · conservé sur Android",
-    "Invitation nécessitant une réponse" to "Immédiat · conservée sur Android",
-    "Rendez-vous futurs confirmés" to "Ce soir · conservés dans le briefing",
-    "Rappels sans échéance proche" to "Ce soir, si l'échéance future est explicite",
-    "Événements suggérés" to "Indésirable · repliés dans le briefing",
-    "Rappels explicitement expirés" to "Indésirable · repliés dans le briefing",
-)
-
-private val SYSTEM_RULES = listOf(
-    "Batterie critique, stockage saturé, panne" to "Immédiat · conservé sur Android",
-    "Sauvegarde échouée" to "Immédiat · conservée sur Android",
-    "Mise à jour système disponible" to "Ce soir · dans le briefing",
-    "Sauvegarde ou synchronisation réussie" to "Ce soir · dans le briefing",
-    "Mise à jour d'application terminée" to "Indésirable · repliée dans le briefing",
-    "Conseils et suggestions Android" to "Indésirable · repliés dans le briefing",
-    "Notifications techniques de routine" to "Indésirable · repliées dans le briefing",
-)
-
-private val SHOPPING_RULES = listOf(
-    "Messages d'acheteurs et vendeurs" to "Immédiat · conservés sur Android",
-    "Problèmes de paiement et litiges" to "Immédiat · conservés sur Android",
-    "Livraisons nécessitant une action" to "Immédiat · conservées sur Android",
-    "Annonces correspondant à une recherche" to "Ce soir · dans le briefing",
-    "Commandes et expéditions" to "Ce soir · dans le briefing",
-    "Publicités et offres sponsorisées" to "Indésirable · repliées dans le briefing",
-    "Recommandations hors recherche" to "Indésirable · repliées dans le briefing",
-    "Relances commerciales" to "Indésirable · repliées dans le briefing",
-)
-
-private val NEWS_RULES = listOf(
-    "Actualité majeure ou urgente" to "Immédiat · conservée sur Android",
-    "Veille IA, tech, cybersécurité" to "Ce soir · dans le briefing",
-    "Actualités économiques et politiques" to "Ce soir · dans le briefing",
-    "Articles de médias suivis" to "Ce soir · dans le briefing",
-    "Informations locales utiles" to "Ce soir · dans le briefing",
-    "Articles recommandés sans demande" to "Indésirable · repliés dans le briefing",
-    "Titres répétés et sensationnalistes" to "Indésirable · repliés dans le briefing",
-)
-
-/**
- * A category whose priority table folds under a native COUI expandable header, as ColorOS lists
- * read-only details. The rows are informative, so they are not clickable.
- */
-@Composable
-private fun PriorityGroup(
-    title: String,
-    summary: String,
-    rules: List<Pair<String, String>>,
-    footer: String? = null,
-) {
-    var expanded by rememberSaveable(title) { mutableStateOf(false) }
-    PreferenceSection(title = title) {
-        ExpandableGroupHeader(
-            title = "Priorités",
-            expanded = expanded,
-            onExpandedChange = { expanded = it },
-            summary = summary,
-        )
-        ExpandableGroupContent(expanded = expanded) {
-            rules.forEach { (name, priority) -> BasicComponent(title = name, summary = priority) }
-        }
-    }
-    if (expanded && footer != null) PreferenceFooter(text = footer)
+enum class BriefSettingsSection(val title: String, val summary: String) {
+    CONNECTION("Connexion", "Association et synchronisation avec le homelab"),
+    CONTENT("Contenu", "Cartes affichées dans le briefing"),
+    SORTING("Tri", "Retrait sur Android, préférences et catégories"),
+    PRIVACY("Confidentialité", "Données envoyées et apprentissage"),
+    HISTORY("Historique", "Consulter ou restaurer les notifications archivées"),
 }
 
-
-/**
- * Settings of the notification pipeline. Business decisions belong to the private homelab
- * (Mastra); this page manages the connection, the consents and the Android-side guards.
- */
 @Composable
-internal fun IntelligentNotificationsScreen(onBack: () -> Unit) {
+internal fun IntelligentNotificationsScreen(onBack: () -> Unit, onOpen: (BriefSettingsSection) -> Unit) {
+    CouiScaffoldPage(title = "Brief Me", onBack = onBack, compactTitle = true) {
+        PreferenceSection(title = null) {
+            CardListGroup {
+                BriefSettingsSection.entries.forEach { section ->
+                    item(key = section.name) {
+                        ArrowPreference(title = section.title, summary = section.summary, onClick = { onOpen(section) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun briefHealthStatus(health: HealthResponse): String {
+    val model = health.model
+    val availability = when {
+        !model.enabled -> "Modèle désactivé"
+        model.available == true -> "Modèle disponible"
+        model.available == false -> "Modèle indisponible"
+        else -> "Disponibilité du modèle inconnue"
+    }
+    return listOfNotNull(
+        "État du homelab : ${health.status}",
+        "Politique : ${health.policyVersion}",
+        availability,
+        model.version?.takeIf { it.isNotBlank() },
+    ).joinToString(" · ")
+}
+
+@Composable
+internal fun BriefNotificationSettings(section: BriefSettingsSection, onBack: () -> Unit) {
     val context = LocalContext.current
-    val largeText = LocalDensity.current.fontScale >= 1.5f
     val scope = rememberCoroutineScope()
     var listenerGranted by remember { mutableStateOf(AgentNotificationHistoryService.isEnabled(context)) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -149,7 +113,6 @@ internal fun IntelligentNotificationsScreen(onBack: () -> Unit) {
     }
     var status by remember { mutableStateOf("") }
     var config by remember { mutableStateOf(NotificationFilterSettings.load(context)) }
-    var showArchives by rememberSaveable { mutableStateOf(false) }
     var showCategories by rememberSaveable { mutableStateOf(false) }
     var categoryName by remember { mutableStateOf("") }
     var editingName by remember { mutableStateOf<String?>(null) }
@@ -157,6 +120,7 @@ internal fun IntelligentNotificationsScreen(onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var paired by remember { mutableStateOf(MastraConnection.enabled(context)) }
     var homelabHost by remember { mutableStateOf(MastraConnection.displayHost(context)) }
+    var preferencesError by remember { mutableStateOf(false) }
     var pairingDialog by remember { mutableStateOf(false) }
     var pairingText by remember { mutableStateOf("") }
     var confirmForget by remember { mutableStateOf(false) }
@@ -169,8 +133,13 @@ internal fun IntelligentNotificationsScreen(onBack: () -> Unit) {
         if (busy) return
         busy = true
         scope.launch {
-            try { task() } catch (error: Exception) {
-                status = error.message?.take(170) ?: "Erreur"
+            try {
+                status = ""
+                task()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                status = "Action impossible. Vérifiez la connexion et réessayez."
             } finally {
                 busy = false
                 lastSync = MastraConnection.lastStatus(context)
@@ -179,16 +148,20 @@ internal fun IntelligentNotificationsScreen(onBack: () -> Unit) {
     }
 
     fun loadPreferences() = action {
-        val pairing = MastraConnection.load(context) ?: return@action
-        preferences = withContext(Dispatchers.IO) { HomelabPreferences.list(pairing) }
+        preferences = null
+        preferencesError = false
+        try {
+            val pairing = MastraConnection.load(context) ?: error("Homelab non associé")
+            preferences = withContext(Dispatchers.IO) { HomelabPreferences.list(pairing) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            preferencesError = true
+        }
     }
 
-    LaunchedEffect(showPreferences, paired) { if (showPreferences && paired) loadPreferences() }
-
-    BackHandler(showArchives) { showArchives = false }
-    if (showArchives) {
-        ArchivedBriefNotificationsScreen(onBack = { showArchives = false })
-        return
+    LaunchedEffect(section, showPreferences, paired) {
+        if (section == BriefSettingsSection.SORTING && showPreferences && paired) loadPreferences()
     }
 
     // COUI dialogs must be drawn in the page overlay slot, where the overlay host lives.
@@ -233,219 +206,339 @@ internal fun IntelligentNotificationsScreen(onBack: () -> Unit) {
             message = "Les notifications restent dans l'historique. Les préférences explicites du homelab sont conservées.",
             confirmText = "Réinitialiser", destructive = true,
             onConfirm = { confirmReset = false; action {
-                withContext(Dispatchers.IO) {
-                    NotificationHistoryRepository(context).resetLearning()
-                    MastraConnection.load(context)?.let { MastraNotificationClient(it).resetLearning(includeUserPreferences = false) }
-                }
+                withContext(Dispatchers.IO) { NotificationHistoryRepository(context).resetLearning() }
                 NotificationActivityFeed.notifyChanged()
-                status = "Apprentissage réinitialisé"
+                status = try {
+                    withContext(Dispatchers.IO) {
+                        MastraConnection.load(context)?.let {
+                            MastraNotificationClient(it).resetLearning(includeUserPreferences = false)
+                        }
+                    }
+                    "Apprentissage réinitialisé"
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    "Apprentissage effacé sur ce téléphone. Le homelab n’a pas confirmé la réinitialisation. Réessayez."
+                }
             } },
             onDismissRequest = { confirmReset = false },
         )
     }
-    CouiScaffoldPage(title = if (largeText) "Notifications" else "Notifications intelligentes",
-        onBack = onBack, compactTitle = true, overlay = dialogs) {
-        PreferenceSection(title = "Homelab") {
-            CardListGroup {
-                if (!paired) item {
-                    ArrowPreference(
-                        title = "Associer le homelab",
-                        summary = "Coller la chaîne affichée par « npm run mobile:device -- add »",
-                        onClick = { pairingText = ""; pairingDialog = true },
-                    )
-                } else {
-                    item {
-                        BasicComponent(
-                            title = homelabHost ?: "Homelab associé",
-                            summary = lastSync ?: "Aucune synchronisation pour l'instant",
-                        )
-                    }
-                    item {
-                        ArrowPreference(
-                            title = "Tester la connexion",
-                            summary = "Vérifie l'authentification et le modèle configuré",
-                            enabled = !busy,
-                            onClick = { action {
-                                val pairing = MastraConnection.load(context) ?: error("Homelab non configuré")
-                                val health = withContext(Dispatchers.IO) { MastraNotificationClient(pairing).health() }
-                                val modelLabel = health.model.version?.takeIf { it.startsWith("openai/") }
-                                    ?.let { "OpenAI (${it.substringAfter('/')})" } ?: "modèle local"
-                                status = "Connecté · ${health.policyVersion}" + when (health.model.available) {
-                                    true -> " · $modelLabel disponible"
-                                    false -> " · $modelLabel indisponible · règles seules, inconnus conservés"
-                                    null -> " · règles seules"
-                                }
-                            } },
-                        )
-                    }
-                    item {
-                        ArrowPreference(
-                            title = "Synchroniser maintenant",
-                            summary = "Envoie les notifications et retours en attente",
-                            enabled = !busy,
-                            onClick = { action {
-                                val outcome = withContext(Dispatchers.IO) { MastraNotificationSync(context).run() }
-                                NotificationActivityFeed.notifyChanged()
-                                status = if (outcome == MastraNotificationSync.Outcome.DONE) "Synchronisation terminée"
-                                    else "Synchronisation incomplète · nouvel essai automatique"
-                            } },
-                        )
-                    }
-                    item {
-                        SwitchPreference(
-                            title = "Apprentissage sur le homelab",
-                            summary = "Conserver vos retours et exemples anonymisés pour améliorer les décisions",
-                            checked = learningConsent,
-                            onCheckedChange = { learningConsent = it; MastraConnection.setLearningConsent(context, it) },
-                        )
-                    }
-                    item {
-                        ArrowPreference(
-                            title = "Dissocier ce téléphone",
-                            summary = "Efface le secret de l'appareil ; l'historique local est conservé",
-                            onClick = { confirmForget = true },
-                        )
-                    }
-                }
-            }
-        }
-        PreferenceFooter(text = "Le homelab applique d'abord ses règles. S'il est configuré pour OpenAI, " +
-            "il transmet le contenu filtré des notifications sans règle applicable. " +
-            "Les codes numériques sont masqués avant l'envoi et les icônes restent sur le téléphone.")
-        PreferenceSection(title = "Android") {
-            CardListGroup {
-                item {
-                    SwitchPreference(
-                        title = "Retrait automatique",
-                        summary = "Garder dans Android les notifications « À traiter maintenant »",
-                        checked = config.mode == NotificationFilterMode.PERSONALIZED,
-                        onCheckedChange = { enabled ->
-                            if (enabled && !listenerGranted) status = "Autorisez d'abord l'accès aux notifications Android."
-                            else {
-                                val next = config.copy(mode = if (enabled) NotificationFilterMode.PERSONALIZED else NotificationFilterMode.OFF)
-                                NotificationFilterSettings.save(context, next)
-                                config = next
-                                if (enabled) AgentNotificationHistoryService.reconsiderAndroidDismissals(context)
-                            }
-                        },
-                    )
-                }
-                if (!listenerGranted) item {
-                    ArrowPreference(
-                        title = "Accès aux notifications Android",
-                        summary = "À autoriser pour recevoir les notifications",
-                        onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
-                    )
-                }
-            }
-        }
-        PreferenceFooter(text = "« Aujourd’hui » et « Sans importance » restent dans Now Brief. " +
-            "Certaines notifications restent dans le panneau tant qu’Android bloque leur retrait ou que leur groupe contient d’autres notifications.")
+    CouiScaffoldPage(title = section.title, onBack = onBack, compactTitle = true, overlay = dialogs) {
         if (status.isNotBlank()) PreferenceFooter(text = status)
-        if (paired) PreferenceSection(title = "Préférences du homelab") {
-            CardListGroup {
-                item {
-                    ExpandableGroupHeader(
-                        title = "Préférences enregistrées",
-                        expanded = showPreferences,
-                        onExpandedChange = { showPreferences = it },
-                        summary = "Issues de vos corrections · modifiables sans mise à jour de l'app",
-                    )
-                }
-                if (showPreferences) {
-                    val list = preferences
-                    if (list == null) item { BasicComponent(title = "Chargement…") }
-                    else if (list.isEmpty()) item { BasicComponent(title = "Aucune préférence", summary = "Corrigez une priorité depuis Mon briefing") }
-                    else list.forEach { (id, label) ->
-                        item(key = "pref_$id") {
-                            ArrowPreference(title = label, summary = "Toucher pour supprimer", enabled = !busy, onClick = { action {
-                                val pairing = MastraConnection.load(context) ?: return@action
-                                withContext(Dispatchers.IO) { HomelabPreferences.delete(pairing, id) }
-                                preferences = withContext(Dispatchers.IO) { HomelabPreferences.list(pairing) }
-                                status = "Préférence supprimée"
-                            } })
-                        }
+        when (section) {
+            BriefSettingsSection.CONNECTION -> BriefConnectionRows(
+                host = if (paired) homelabHost ?: "Homelab associé" else null,
+                syncStatus = lastSync,
+                busy = busy,
+                onPair = { pairingText = ""; pairingDialog = true },
+                onTest = { action {
+                    val pairing = MastraConnection.load(context) ?: error("Homelab non associé")
+                    status = briefHealthStatus(withContext(Dispatchers.IO) { MastraNotificationClient(pairing).health() })
+                } },
+                onSync = { action {
+                    val outcome = withContext(Dispatchers.IO) { MastraNotificationSync(context).run() }
+                    NotificationActivityFeed.notifyChanged()
+                    status = if (outcome == MastraNotificationSync.Outcome.DONE) "Synchronisation terminée"
+                        else "Synchronisation incomplète · nouvel essai automatique"
+                } },
+                onForget = { if (!busy) confirmForget = true },
+            )
+            BriefSettingsSection.SORTING -> BriefSortingRows(
+                autoRemoval = config.mode == NotificationFilterMode.PERSONALIZED,
+                listenerGranted = listenerGranted,
+                onAutoRemovalChange = { enabled ->
+                    if (enabled && !listenerGranted) status = "Autorisez d'abord l'accès aux notifications Android."
+                    else {
+                        val next = config.copy(mode = if (enabled) NotificationFilterMode.PERSONALIZED else NotificationFilterMode.OFF)
+                        NotificationFilterSettings.save(context, next)
+                        config = next
+                        if (enabled) AgentNotificationHistoryService.reconsiderAndroidDismissals(context)
                     }
-                }
-            }
+                },
+                onOpenListenerSettings = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+                paired = paired,
+                showPreferences = showPreferences,
+                onShowPreferencesChange = { showPreferences = it },
+                preferences = preferences,
+                preferencesError = preferencesError,
+                busy = busy,
+                onRetryPreferences = { loadPreferences() },
+                onDeletePreference = { id -> action {
+                    val pairing = MastraConnection.load(context) ?: error("Homelab non associé")
+                    withContext(Dispatchers.IO) { HomelabPreferences.delete(pairing, id) }
+                    preferences = withContext(Dispatchers.IO) { HomelabPreferences.list(pairing) }
+                    status = "Préférence supprimée"
+                } },
+                categories = NotificationTopics.titles.map { (id, _) -> id to NotificationAdaptiveSettings.title(context, id) },
+                showCategories = showCategories,
+                onShowCategoriesChange = { showCategories = it; if (!it) editingName = null },
+                editingCategory = editingName,
+                onEditCategory = { id, title ->
+                    editingName = if (editingName == id) null else id
+                    categoryName = title
+                },
+                categoryName = categoryName,
+                onCategoryNameChange = { categoryName = it.take(50) },
+                onSaveCategory = { id ->
+                    val name = categoryName.trim()
+                    if (name.length in 3..50) {
+                        NotificationAdaptiveSettings.setTitle(context, id, name)
+                        editingName = null
+                        status = "Catégorie renommée"
+                    } else status = "Nom invalide"
+                },
+            )
+            BriefSettingsSection.PRIVACY -> BriefPrivacyRows(
+                learningConsent = learningConsent,
+                onConsent = { learningConsent = it; MastraConnection.setLearningConsent(context, it) },
+                onReset = { if (!busy) confirmReset = true },
+            )
+            else -> error("Not a notification settings section: $section")
         }
-        PreferenceSection(title = "Catégories et apprentissage") {
-            CardListGroup {
+    }
+}
+
+@Composable
+private fun BriefConnectionRows(
+    host: String?, syncStatus: String?, busy: Boolean,
+    onPair: () -> Unit, onTest: () -> Unit, onSync: () -> Unit, onForget: () -> Unit,
+) {
+    PreferenceSection(title = "Homelab") {
+        CardListGroup {
+            if (host == null) item {
+                ArrowPreference(
+                    title = "Associer le homelab",
+                    summary = "Coller la chaîne affichée par « npm run mobile:device -- add »",
+                    onClick = onPair,
+                )
+            } else {
                 item {
-                    ExpandableGroupHeader(
-                        title = "Renommer les catégories",
-                        expanded = showCategories,
-                        onExpandedChange = { showCategories = it; if (!it) editingName = null },
-                        summary = "Noms affichés dans le briefing",
+                    BasicComponent(
+                        title = host,
+                        summary = syncStatus ?: "Aucune synchronisation pour l'instant",
                     )
-                }
-                if (showCategories) NotificationTopics.titles.forEach { (id, _) ->
-                    item(key = "category_$id") {
-                        ArrowPreference(
-                            title = NotificationAdaptiveSettings.title(context, id),
-                            summary = if (editingName == id) "Modification" else "Toucher pour renommer",
-                            onClick = {
-                                editingName = if (editingName == id) null else id
-                                categoryName = NotificationAdaptiveSettings.title(context, id)
-                            },
-                        )
-                    }
-                    if (editingName == id) item(key = "category_edit_$id", showDivider = false) {
-                        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            CouiTextField(value = categoryName, onValueChange = { categoryName = it.take(50) },
-                                label = "Nom affiché", singleLine = true)
-                            CouiButton(text = "Enregistrer", modifier = Modifier.align(Alignment.End), onClick = {
-                                val name = categoryName.trim()
-                                if (name.length in 3..50) {
-                                    NotificationAdaptiveSettings.setTitle(context, id, name)
-                                    editingName = null
-                                    status = "Catégorie renommée"
-                                } else status = "Nom invalide"
-                            })
-                        }
-                    }
                 }
                 item {
                     ArrowPreference(
-                        title = "Réinitialiser l'apprentissage",
-                        summary = "Efface les retours locaux et, si associé, l'apprentissage du homelab",
-                        onClick = { confirmReset = true },
+                        title = "Tester la connexion",
+                        summary = "Vérifie l'authentification et le modèle configuré",
+                        enabled = !busy,
+                        onClick = onTest,
                     )
                 }
-            }
-        }
-        PreferenceSection(title = "Règles initiales") {
-            CardListGroup {
-                listOf(
-                    "Messages personnels" to "Immédiat · conservés sur Android",
-                    "Mentions et identifications" to "Aujourd'hui · visibles dans le briefing",
-                    "Invitations et demandes d'amis" to "Aujourd'hui · visibles dans le briefing",
-                    "Invitations personnelles dans les jeux" to "Immédiat · conservées sur Android",
-                    "Récompenses, quêtes et défis de jeux" to "Sans importance · repliés dans le briefing",
-                    "Activité sociale secondaire" to "Sans importance · repliée dans le briefing",
-                    "Suggestions et recommandations" to "Sans importance · repliées dans le briefing",
-                    "Publications des abonnements" to "Sans importance · repliées dans le briefing",
-                ).forEach { (title, summary) -> item { BasicComponent(title = title, summary = summary) } }
-            }
-        }
-        PriorityGroup(title = "Travail, GitHub et IA", summary = "Interventions urgentes · bilans ce soir · bots ignorés", rules = WORK_RULES)
-        PriorityGroup(title = "Agenda et rappels", summary = "Aujourd'hui et changements urgents · futur ce soir", rules = AGENDA_RULES)
-        PriorityGroup(title = "Système", summary = "Alertes critiques conservées · bruit ignoré", rules = SYSTEM_RULES)
-        PriorityGroup(title = "Achats", summary = "Échanges et problèmes urgents · publicités ignorées", rules = SHOPPING_RULES)
-        PriorityGroup(title = "Actualités et veille", summary = "Événements majeurs immédiats · recommandations ignorées", rules = NEWS_RULES)
-        PreferenceFooter(text = "Préférences initiales appliquées par le homelab. Vos corrections les remplacent.")
-        PreferenceSection(title = "Historique local") {
-            CardListGroup {
                 item {
                     ArrowPreference(
-                        title = "Archives du briefing",
-                        summary = "Copies retirées du briefing · consultables et restaurables pendant 7 jours",
-                        onClick = { showArchives = true },
+                        title = "Synchroniser maintenant",
+                        summary = "Envoie les notifications et retours en attente",
+                        enabled = !busy,
+                        onClick = onSync,
+                    )
+                }
+                item {
+                    ArrowPreference(
+                        title = "Dissocier ce téléphone",
+                        summary = "Efface le secret de l'appareil ; l'historique local est conservé",
+                        onClick = onForget,
                     )
                 }
             }
         }
     }
+}
 
+@Composable
+private fun BriefSortingRows(
+    autoRemoval: Boolean,
+    listenerGranted: Boolean,
+    onAutoRemovalChange: (Boolean) -> Unit,
+    onOpenListenerSettings: () -> Unit,
+    paired: Boolean,
+    showPreferences: Boolean,
+    onShowPreferencesChange: (Boolean) -> Unit,
+    preferences: List<Pair<String, String>>?,
+    preferencesError: Boolean,
+    busy: Boolean,
+    onRetryPreferences: () -> Unit,
+    onDeletePreference: (String) -> Unit,
+    categories: List<Pair<String, String>>,
+    showCategories: Boolean,
+    onShowCategoriesChange: (Boolean) -> Unit,
+    editingCategory: String?,
+    onEditCategory: (id: String, title: String) -> Unit,
+    categoryName: String,
+    onCategoryNameChange: (String) -> Unit,
+    onSaveCategory: (String) -> Unit,
+) {
+    PreferenceSection(title = "Android") {
+        CardListGroup {
+            item {
+                SwitchPreference(
+                    title = "Retrait automatique",
+                    summary = "Garder dans Android les notifications « À traiter maintenant »",
+                    checked = autoRemoval,
+                    onCheckedChange = onAutoRemovalChange,
+                )
+            }
+            if (!listenerGranted) item {
+                ArrowPreference(
+                    title = "Accès aux notifications Android",
+                    summary = "À autoriser pour recevoir les notifications",
+                    onClick = onOpenListenerSettings,
+                )
+            }
+        }
+    }
+    PreferenceFooter(text = "« À voir aujourd’hui » et « Sans importance » restent dans le briefing. " +
+        "Certaines notifications restent dans le panneau tant qu’Android bloque leur retrait ou que leur groupe contient d’autres notifications.")
+    PreferenceSection(title = "Préférences du homelab") {
+        CardListGroup {
+            if (!paired) item {
+                BasicComponent(title = "Homelab non associé", summary = "Associez-le dans Connexion pour voir vos préférences.")
+            } else item {
+                ExpandableGroupHeader(
+                    title = "Préférences enregistrées",
+                    expanded = showPreferences,
+                    onExpandedChange = onShowPreferencesChange,
+                    summary = "Issues de vos corrections · modifiables sans mise à jour de l'app",
+                )
+            }
+            if (paired && showPreferences) {
+                if (preferencesError) item { ArrowPreference(title = "Préférences indisponibles", summary = "Toucher pour réessayer", enabled = !busy, onClick = onRetryPreferences) }
+                else if (preferences == null) item { BasicComponent(title = "Chargement…") }
+                else if (preferences.isEmpty()) item { BasicComponent(title = "Aucune préférence", summary = "Corrigez une priorité depuis Mon briefing") }
+                else preferences.forEach { (id, label) ->
+                    item(key = "pref_$id") {
+                        ArrowPreference(title = label, summary = "Toucher pour supprimer", enabled = !busy, onClick = { onDeletePreference(id) })
+                    }
+                }
+            }
+        }
+    }
+    PreferenceSection(title = "Catégories") {
+        CardListGroup {
+            item {
+                ExpandableGroupHeader(
+                    title = "Renommer les catégories",
+                    expanded = showCategories,
+                    onExpandedChange = onShowCategoriesChange,
+                    summary = "Change les noms affichés, pas le classement",
+                )
+            }
+            if (showCategories) categories.forEach { (id, title) ->
+                item(key = "category_$id") {
+                    ArrowPreference(
+                        title = title,
+                        summary = if (editingCategory == id) "Modification" else "Toucher pour renommer",
+                        onClick = { onEditCategory(id, title) },
+                    )
+                }
+                if (editingCategory == id) item(key = "category_edit_$id", showDivider = false) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        CouiTextField(value = categoryName, onValueChange = onCategoryNameChange, label = "Nom affiché", singleLine = true)
+                        CouiButton(text = "Enregistrer", modifier = Modifier.align(Alignment.End), onClick = { onSaveCategory(id) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BriefPrivacyRows(learningConsent: Boolean, onConsent: (Boolean) -> Unit, onReset: () -> Unit) {
+    PreferenceFooter(text = "Les codes numériques sont masqués avant l’envoi et les icônes restent sur le téléphone. Si les règles ne suffisent pas, le homelab peut transmettre le contenu filtré au modèle configuré.")
+    PreferenceSection(title = "Apprentissage") {
+        CardListGroup {
+            item {
+                SwitchPreference(
+                    title = "Apprentissage sur le homelab",
+                    summary = "Autoriser la conservation de retours et d’exemples anonymisés lors des prochains envois. Désactiver n’efface pas les données déjà conservées.",
+                    checked = learningConsent,
+                    onCheckedChange = onConsent,
+                )
+            }
+            item {
+                ArrowPreference(
+                    title = "Réinitialiser l’apprentissage",
+                    summary = "Efface les retours locaux et, si vous êtes associé, l’apprentissage du homelab.",
+                    onClick = onReset,
+                )
+            }
+        }
+    }
+}
+
+@CouiPhonePreviews
+@CouiStressPreviews
+@Composable
+private fun BriefSettingsIndexPreview() = CouiPreviewTheme {
+    IntelligentNotificationsScreen(onBack = {}, onOpen = {})
+}
+
+@CouiPhonePreviews
+@CouiStressPreviews
+@Composable
+private fun BriefConnectionPreview() = CouiPreviewTheme {
+    CouiScaffoldPage(title = BriefSettingsSection.CONNECTION.title, onBack = {}, compactTitle = true) {
+        BriefConnectionRows("homelab.example", "Synchronisation terminée", false, {}, {}, {}, {})
+    }
+}
+
+@CouiPhonePreviews
+@CouiStressPreviews
+@Composable
+private fun BriefPrivacyPreview() = CouiPreviewTheme {
+    CouiScaffoldPage(title = BriefSettingsSection.PRIVACY.title, onBack = {}, compactTitle = true) {
+        BriefPrivacyRows(false, {}, {})
+    }
+}
+
+@Composable
+internal fun BriefContentSettings(onBack: () -> Unit, onOpenSorting: () -> Unit) {
+    val context = LocalContext.current
+    val preferences = remember(context) { BriefVisibilityPreferences(context) }
+    val visibility by preferences.observeVisibility()
+    val carSource = remember(context) { MyPeugeotCarSource.get(context) }
+    val carSettings by carSource.settings.collectAsState()
+    BriefContentPage(visibility, carSettings.hasSession, onBack, onOpenSorting, preferences::setVisible, preferences::setFoodCardsVisible)
+}
+
+@Composable
+private fun BriefContentPage(
+    visibility: BriefVisibility,
+    hasCarSession: Boolean,
+    onBack: () -> Unit,
+    onOpenSorting: () -> Unit,
+    onVisibilityChange: (BriefCardId, Boolean) -> Unit,
+    onFoodCardsVisibilityChange: (Boolean) -> Unit,
+) {
+    CouiScaffoldPage(title = BriefSettingsSection.CONTENT.title, onBack = onBack, compactTitle = true) {
+        BriefCustomizationRows(visibility, hasCarSession, true, onVisibilityChange, onFoodCardsVisibilityChange)
+        PreferenceSection(title = null) {
+            CardListGroup { item { ArrowPreference(title = "Tri des notifications", onClick = onOpenSorting) } }
+        }
+    }
+}
+
+@CouiPhonePreviews
+@CouiStressPreviews
+@Composable
+private fun BriefContentPreview() = CouiPreviewTheme {
+    BriefContentPage(BriefVisibility(emptySet(), true), false, {}, {}, { _, _ -> }, {})
+}
+
+@CouiPhonePreviews
+@CouiStressPreviews
+@Composable
+private fun BriefSortingPreview() = CouiPreviewTheme {
+    CouiScaffoldPage(title = BriefSettingsSection.SORTING.title, onBack = {}, compactTitle = true) {
+        BriefSortingRows(
+            autoRemoval = false, listenerGranted = false, onAutoRemovalChange = {}, onOpenListenerSettings = {},
+            paired = true, showPreferences = true, onShowPreferencesChange = {},
+            preferences = listOf("1" to "exemple · canal factures → À voir aujourd'hui"), preferencesError = false, busy = false,
+            onRetryPreferences = {}, onDeletePreference = {},
+            categories = listOf("work" to "Travail", "agenda" to "Agenda"), showCategories = true, onShowCategoriesChange = {},
+            editingCategory = "agenda", onEditCategory = { _, _ -> }, categoryName = "Agenda", onCategoryNameChange = {}, onSaveCategory = {},
+        )
+    }
 }

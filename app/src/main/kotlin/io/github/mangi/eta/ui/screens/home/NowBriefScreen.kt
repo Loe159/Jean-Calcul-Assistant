@@ -47,7 +47,6 @@ import io.github.mangi.eta.ui.components.coui.rememberMaterialBackdropProvider
 import io.github.mangi.eta.ui.components.coui.rememberPageBackdrop
 import io.github.mangi.eta.ui.components.coui.rememberPopupMaterialBlur
 import io.github.mangi.eta.ui.screens.home.brief.BriefCardId
-import io.github.mangi.eta.ui.screens.home.brief.BriefCustomization
 import io.github.mangi.eta.ui.screens.home.brief.BriefDemoData
 import io.github.mangi.eta.ui.navigation.AppRoute
 import io.github.mangi.eta.ui.screens.home.brief.cards.rememberFoodBriefExtensions
@@ -116,7 +115,8 @@ internal fun NowBriefScreen(
     onOpenNotifications: (NotificationFilter) -> Unit,
     onCloseNotifications: () -> Unit,
     onNotificationTouchChange: (Boolean) -> Unit = {},
-    onManageFiltering: () -> Unit = {},
+    onCustomize: () -> Unit = {},
+    onOpenSorting: () -> Unit = {},
     onOpenCarSettings: () -> Unit = {},
     revealProgress: () -> Float = { if (visible) 1f else 0f },
     modifier: Modifier = Modifier,
@@ -129,10 +129,9 @@ internal fun NowBriefScreen(
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val active = visible && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     val preferences = remember(context) { BriefVisibilityPreferences(context) }
-    var hiddenCards by remember(preferences) { mutableStateOf(preferences.hiddenCards()) }
+    val visibility by preferences.observeVisibility()
+    val (hiddenCards, foodCardsVisible) = visibility
     val showNotifications = BriefCardId.NOTIFICATIONS !in hiddenCards
-    var foodCardsVisible by remember(preferences) { mutableStateOf(preferences.foodCardsVisible()) }
-    var showCustomization by remember { mutableStateOf(false) }
     var previewsExpanded by remember(preferences) { mutableStateOf(preferences.previewsExpanded()) }
     val setPreviewsExpanded: (Boolean) -> Unit = { expanded ->
         previewsExpanded = expanded
@@ -220,7 +219,6 @@ internal fun NowBriefScreen(
         if (visible) {
             BriefMotionSession.hasOpened = true
         } else {
-            showCustomization = false
             showCarLogin = false
             if (BriefMotionSession.hasOpened) BriefMotionSession.hasClosedAfterOpening = true
         }
@@ -248,6 +246,7 @@ internal fun NowBriefScreen(
             snackbars = snackbars,
             homelabEnabled = remember(context) { MastraConnection.enabled(context) },
             onBack = onCloseNotifications,
+            onOpenSorting = onOpenSorting,
             onNotificationTouchChange = onNotificationTouchChange,
             modifier = modifier,
         )
@@ -406,7 +405,6 @@ internal fun NowBriefScreen(
     }
     // Shortcuts only point at real cards; the demo cards share a single "Aperçus" chip.
     val shortcuts = realCards
-    val onCustomize = { showCustomization = true }
 
     val background = COUITheme.colorScheme.backgroundWithCard
     val backdrop = rememberPageBackdrop(background)
@@ -473,24 +471,5 @@ internal fun NowBriefScreen(
         if (visible && showCarLogin && defaultCarSource != null) {
             PeugeotLoginSheet(defaultCarSource) { showCarLogin = false }
         }
-        BriefCustomization(
-            foodCardsVisible = foodCardsVisible.takeIf { onOpenFoodRoute != null },
-            onFoodCardsVisibilityChange = {
-                foodCardsVisible = it
-                preferences.setFoodCardsVisible(it)
-            },
-            show = visible && showCustomization,
-            hiddenCards = hiddenCards,
-            hasCarSession = hasCarSession,
-            onVisibilityChange = { card, show ->
-                preferences.setVisible(card, show)
-                hiddenCards = if (show) hiddenCards - card else hiddenCards + card
-            },
-            onDismiss = { showCustomization = false },
-            onManageFiltering = {
-                showCustomization = false
-                onManageFiltering()
-            },
-        )
     }
 }

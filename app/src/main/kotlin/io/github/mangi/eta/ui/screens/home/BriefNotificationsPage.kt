@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -31,9 +32,12 @@ import io.github.mangi.eta.data.repository.NotificationHistoryRepository
 import io.github.mangi.eta.data.repository.NotificationHistoryRepository.RecentEntry
 import io.github.mangi.eta.ui.components.coui.CouiChipTabs
 import io.github.mangi.eta.ui.components.coui.CouiScaffold
+import io.github.mangi.eta.ui.components.coui.CouiTopAppBarIconButton
 import io.github.mangi.eta.ui.components.coui.couiPageScroll
 import io.github.suqi8.coui.kmp.basic.SnackbarHost
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -61,12 +65,21 @@ internal fun BriefNotificationsPage(
     snackbars: SnackbarHostState,
     homelabEnabled: Boolean,
     onBack: () -> Unit,
+    onOpenSorting: () -> Unit,
     onNotificationTouchChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var filter by rememberSaveable(initialFilter) { mutableStateOf(initialFilter) }
     var groupByApp by rememberSaveable { mutableStateOf(false) }
-    CouiScaffold(title = "Notifications", onBack = onBack, modifier = modifier, compactTitle = true) { padding, _, _, _ ->
+    CouiScaffold(
+        title = "Notifications",
+        onBack = onBack,
+        modifier = modifier,
+        compactTitle = true,
+        actions = {
+            CouiTopAppBarIconButton(COUIIcons.Settings, "Tri des notifications", onOpenSorting, Modifier.size(48.dp))
+        },
+    ) { padding, _, _, _ ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             Column(Modifier.fillMaxSize()) {
                 CouiChipTabs(

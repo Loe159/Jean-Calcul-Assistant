@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.navigation
 
+import io.github.mangi.eta.ui.screens.settings.BriefSettingsSection
 import kotlinx.serialization.Serializable
 import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
 import io.github.suqi8.coui.kmp.nav.core.NavKey
@@ -54,6 +55,9 @@ sealed interface AppRoute : NavKey {
 
     @Serializable
     data object IntelligentNotifications : AppRoute
+
+    @Serializable
+    data class BriefSettings(val section: BriefSettingsSection) : AppRoute
 
     @Serializable
     data object AppImprovements : AppRoute

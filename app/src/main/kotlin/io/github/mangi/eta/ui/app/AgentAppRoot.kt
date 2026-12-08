@@ -1,5 +1,10 @@
 package io.github.mangi.eta.ui.app
 
+import io.github.mangi.eta.ui.screens.settings.ArchivedBriefNotificationsScreen
+import io.github.mangi.eta.ui.screens.settings.IntelligentNotificationsScreen
+import io.github.mangi.eta.ui.screens.settings.BriefNotificationSettings
+import io.github.mangi.eta.ui.screens.settings.BriefContentSettings
+import io.github.mangi.eta.ui.screens.settings.BriefSettingsSection
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
@@ -212,6 +217,7 @@ fun AgentAppRoot(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    var briefOpen by rememberSaveable { mutableStateOf(false) }
     var conversationPaneOpen by rememberSaveable { mutableStateOf(false) }
     var conversationRenameTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
     var conversationDeleteTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
@@ -392,7 +398,10 @@ fun AgentAppRoot(
             onOpenSettings = { pushRoute(AppRoute.Settings) },
             onOpenFoodHome = { pushRoute(AppRoute.FoodHome()) },
             onOpenFoodRoute = { pushRoute(it, restoreConversationPaneOnBack = false) },
-            onOpenNotifications = { pushRoute(AppRoute.IntelligentNotifications) },
+            briefOpen = briefOpen,
+            onBriefOpenChange = { briefOpen = it },
+            onCustomizeBrief = { pushRoute(AppRoute.BriefSettings(BriefSettingsSection.CONTENT)) },
+            onSortBriefNotifications = { pushRoute(AppRoute.BriefSettings(BriefSettingsSection.SORTING)) },
             onOpenModelProviders = { pushRoute(AppRoute.ModelProviders) },
             homeTitle = if (isHome) agentState.currentConversationTitle else null,
             homeCharacter = if (isHome) agentState.homeState.roleplayChatUi() else null,
@@ -566,7 +575,14 @@ fun AgentAppRoot(
                 ConversationTitleSettingsScreen(onBack = ::popRoute)
             }
             entry<AppRoute.IntelligentNotifications>(swipeDismiss = swipeDismiss) {
-                io.github.mangi.eta.ui.screens.settings.IntelligentNotificationsScreen(onBack = ::popRoute)
+                IntelligentNotificationsScreen(onBack = ::popRoute, onOpen = { pushRoute(AppRoute.BriefSettings(it)) })
+            }
+            entry<AppRoute.BriefSettings>(swipeDismiss = swipeDismiss) { route ->
+                when (val section = route.section) {
+                    BriefSettingsSection.CONTENT -> BriefContentSettings(onBack = ::popRoute, onOpenSorting = { pushRoute(AppRoute.BriefSettings(BriefSettingsSection.SORTING)) })
+                    BriefSettingsSection.HISTORY -> ArchivedBriefNotificationsScreen(onBack = ::popRoute)
+                    else -> BriefNotificationSettings(section, onBack = ::popRoute)
+                }
             }
             entry<AppRoute.AppImprovements>(swipeDismiss = swipeDismiss) {
                 io.github.mangi.eta.ui.screens.settings.AppImprovementsScreen(onBack = ::popRoute)

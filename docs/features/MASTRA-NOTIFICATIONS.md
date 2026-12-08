@@ -78,9 +78,16 @@ fixtures partagées `brief-summary-v1` et un transport simulé.
 
 ## Réglages
 
-Notifications intelligentes → Homelab : association par chaîne `jeancalcul-mastra:v1?...`
-(secret chiffré par Android Keystore via `McpSecretStore`), test, synchronisation, consentement
-d'apprentissage (désactivé par défaut), dissociation ; préférences du homelab consultables et supprimables.
+Paramètres → Brief Me (aussi ouvert depuis le brief : « Personnaliser » → Contenu, page Notifications → Tri) :
+
+- **Connexion** : association par chaîne `jeancalcul-mastra:v1?...` (secret chiffré par Android Keystore via
+  `McpSecretStore`), test (état, politique, disponibilité et version du modèle tels que renvoyés par `/health`,
+  sans déduire le fournisseur), synchronisation, dissociation.
+- **Contenu** : cartes visibles (`now_brief_visibility`, `food_cards_visible`).
+- **Tri** : retrait automatique sur Android, préférences du homelab consultables et supprimables, noms
+  affichés des catégories (n’influencent pas le classement).
+- **Confidentialité** : consentement d’apprentissage (désactivé par défaut) et réinitialisation.
+- **Historique** : archives locales du briefing (7 jours).
 
 ## Ancien moteur local
 
