@@ -325,7 +325,6 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:core:1.6.1")
-    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
     testImplementation(libs.junit)
     testImplementation(libs.json)
     testImplementation(libs.room.testing)

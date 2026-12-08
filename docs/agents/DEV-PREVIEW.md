@@ -56,7 +56,7 @@ new commit from review fixes, repeat Self-review and publish again with
 
 The owner's phone check happens in Review (PR). Outside Factory, the agent
 who opens the PR publishes the merge request. The Factory host has KVM for
-[synthetic flow checks](DEVICE.md).
+[agent-driven flow checks](DEVICE.md).
 
 ## Owner and agent setup
 

@@ -14,14 +14,14 @@ merge. Agents never approve on the owner's behalf or merge.
   ```
 
 - [ ] Run one Gradle client at a time per checkout: `scripts/preview`,
-  `scripts/jc-preview` and `e2e/run.py` start Gradle too. Concurrent runs
+  `scripts/jc-preview` and emulator builds start Gradle too. Concurrent runs
   time out on the configuration-cache lock and can leave a broken entry
   (`Reusing configuration cache` then `.strings.work.bin (No such file or
   directory)`). Rerun once with `--no-configuration-cache` before reporting FAIL.
 - [ ] Narrow the checks when the diff justifies it. Record the reason and
   report each check as PASS, FAIL or NOT_RUN with the command and result.
-  For changes to the e2e or preview publishing scripts, also run
-  `nix develop -c python3 -m unittest discover -s e2e -p 'test_*.py'`.
+  For changes to the preview publishing script, also run
+  `nix develop -c python3 -m unittest discover -s scripts -p 'test_*.py'`.
 
 ## Visible UI change
 
@@ -54,25 +54,13 @@ merge. Agents never approve on the owner's behalf or merge.
 
 ## Flow change
 
-- [ ] Run the affected flow on the [synthetic emulator](DEVICE.md) for changes
-  such as navigation, keyboard/IME, insets, sheets or multi-step interactions.
-  Use the card's run ID and the next unused attempt number, starting at 1.
-  Carry the attempt count forward in the hand-off.
-
-  ```sh
-  nix develop -c python3 e2e/run.py --run-id "$run_id" --attempt "$attempt"
-  # Open every PNG and fill visual-review.json before generating the report.
-  nix develop -c python3 e2e/report.py "e2e-artifacts/$run_id/attempt-$attempt"
-  ```
-
-  The runner builds both APKs by default. The checks under Every change cover
-  JVM unit tests and lint.
-
-- [ ] Keep the hashes. Record status, a concrete observation and `opened_with`
-  for each image in `visual-review.json`. Mark the deliberate
-  `regression_fixture` FAIL as described in [DEVICE.md](DEVICE.md).
-- [ ] Keep prior evidence and use at most three attempts for the change under
-  the same run ID, including an independent Self-review run.
+- [ ] For changes such as navigation, keyboard/IME, insets, sheets or
+  multi-step interactions, drive the affected flow yourself on an emulator with
+  the Android CLI, as described in [DEVICE.md](DEVICE.md). There is no scripted
+  e2e suite: explore the flow and its edges, not a fixed path.
+- [ ] Capture each meaningful step in `build/device/`, open every PNG and record
+  one concrete observation per image. List the steps you exercised and what
+  stays NOT_RUN. The owner's test in Preview covers the rest.
 
 ## Building hand-off
 
@@ -84,8 +72,8 @@ merge. Agents never approve on the owner's behalf or merge.
   ```
 
 - [ ] Post the SHA, gate results, preview list with observations, impeccable
-  findings fixed or deferred with reasons, and the e2e result with its evidence
-  path when applicable. Move the card to Self-review. Leave PR creation and
+  findings fixed or deferred with reasons, and the flow steps with their
+  captures when applicable. Move the card to Self-review. Leave PR creation and
   the Preview Hub merge request to Self-review.
 
 ## Self-review
@@ -102,10 +90,11 @@ merge. Agents never approve on the owner's behalf or merge.
 
 - [ ] Run the applicable gates independently. For UI, re-render every affected
   preview at this SHA, open every PNG yourself and run the native audit and
-  critique. For a flow, run the synthetic e2e and review its evidence yourself.
+  critique. For a flow, walk it yourself on an emulator; don't replay the
+  builder's steps only.
 - [ ] Request changes and return the card to Building for a failing gate,
-  unseen or unrendered UI, an unfixed P0/P1 without justification, or missing
-  e2e for a flow. Record the failing check or missing evidence in the verdict.
+  unseen or unrendered UI, an unfixed P0/P1 without justification, or a flow
+  nobody exercised. Record the failing check or missing evidence in the verdict.
 - [ ] On approval, open the PR against `main` or reuse the existing PR after
   review fixes. Run `gh pr create` only for a new PR. Publish the approved head
   from a clean worktree and omit `--wait`. Prepare the PR body in a file and
@@ -136,18 +125,15 @@ merge. Agents never approve on the owner's behalf or merge.
   | Check | Result | Surface or device and evidence |
   | --- | --- | --- |
   | Compose preview for each affected surface | PASS / FAIL / NOT_RUN | Layoutlib, PNG path and observation |
-  | Synthetic e2e for the affected flow | PASS / FAIL / NOT_RUN | API 35 x86_64 AVD, attempt and report |
+  | Affected flow on an emulator | PASS / FAIL / NOT_RUN | AVD and API level, steps exercised, captures and observations |
 
-- [ ] Keep reports, APKs and captures in the Git-ignored
-  `e2e-artifacts/<run-id>/attempt-N/` as described in the
-  [e2e guide](../../e2e/README.md). Provide the report and links to the available
-  APK and evidence in the PR.
+- [ ] Describe the captures in the PR. They stay in the Git-ignored `build/device/`.
 
 ## When something is unavailable
 
 - [ ] Record the specific blocker in the hand-off or PR and continue with the
-  available checks. Use NOT_RUN for checks you could not execute. For missing
-  KVM, try `--software-emulator` within the attempt budget. If the impeccable
+  available checks. Use NOT_RUN for checks you could not execute. Without
+  KVM, leave the flow to the owner's Preview test and say so. If the impeccable
   engine download fails, mark context NOT_RUN, read `PRODUCT.md` and
   `DESIGN.md` directly and use the vendored audit and critique references.
   If the hub is down, record that the owner review request is pending.

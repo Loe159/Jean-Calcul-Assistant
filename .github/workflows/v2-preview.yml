@@ -35,7 +35,7 @@ jobs:
           cache-provider: basic
           cache-read-only: false
       - name: Test preview publishing scripts
-        run: python3 -m unittest discover -s e2e -p 'test_*.py'
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - uses: android-actions/setup-android@v4
       - run: sdkmanager --channel=3 "platforms;android-37.0" "build-tools;37.0.0"
       - name: Set monotonic preview version

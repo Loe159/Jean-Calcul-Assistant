@@ -7,7 +7,6 @@ on:
       - 'app/src/**'
       - 'app/build.gradle.kts'
       - 'native/notification-tokenizer/**'
-      - 'e2e/**'
       - 'scripts/publish-preview.py'
 permissions:
   contents: read
@@ -56,7 +55,7 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
       - name: Compile installable APK (no emulator or lint gate)
         run: |
-          python3 -m unittest discover -s e2e -p 'test_*.py'
+          python3 -m unittest discover -s scripts -p 'test_*.py'
           python3 scripts/check-product-text.py
           ./gradlew --no-daemon -Pjeancalcul.versionCode=${{ steps.version.outputs.code }} :app:assembleDebug
       - name: Validate package, architecture and signing
