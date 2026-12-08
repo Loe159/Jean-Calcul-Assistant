@@ -65,6 +65,9 @@ merge. Agents never approve on the owner's behalf or merge.
   nix develop -c python3 e2e/report.py "e2e-artifacts/$run_id/attempt-$attempt"
   ```
 
+  The runner builds both APKs by default. The checks under Every change cover
+  JVM unit tests and lint.
+
 - [ ] Keep the hashes. Record status, a concrete observation and `opened_with`
   for each image in `visual-review.json`. Mark the deliberate
   `regression_fixture` FAIL as described in [DEVICE.md](DEVICE.md).

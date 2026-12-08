@@ -43,8 +43,10 @@ garde ses mises à jour automatiques. L'app ne reçoit que du texte synthétique
 Ne jamais installer des données, comptes, secrets ou conversations personnels
 dans cet AVD.
 
-Les étapes : compilation, JVM/lint, tests instrumentés Compose, installation des
-APK, actions système UI Automator/ADB, captures plein écran et hashes SHA-256.
+Le lanceur compile les APK de l’app et des tests, les installe, puis exécute
+l’instrumentation Compose et les actions UI Automator/ADB. Il enregistre les
+captures plein écran et leurs empreintes SHA-256. Par défaut, le rapport indique
+`NOT_RUN` pour les tests JVM et lint. L’option `--with-gates` les exécute aussi.
 Les erreurs instrumentées sont détectées même si `am instrument` renvoie zéro.
 Les PNG restent dans le stockage privé de cette app debug et sont lus via
 `adb exec-out run-as` ; pas de dépendance au nettoyage asynchrone du stockage partagé.
@@ -122,7 +124,8 @@ V2 restent des preuves candidates, jamais des références auto-approuvées.
 
 ## CI technique
 
-GitHub Actions exécute build, JVM/lint, instrumentation et publie APK/preuves.
+La validation Android complète dans GitHub Actions utilise `--with-gates` et
+publie les preuves.
 Aucun appel vision, aucun secret `OPENAI_API_KEY`, aucun jugement UX en CI.
 Vérification des garde-fous du rapport :
 
@@ -154,7 +157,7 @@ Sans KVM, `--software-emulator` utilise aussi l’image Android complète
 `system-images;android-35;google_apis;x86_64` et laisse dix minutes au démarrage. Cette solution peut rester trop lente ;
 un démarrage incomplet conserve les tests instrumentés et la revue visuelle en NOT_RUN.
 
-La compilation et les tests JVM/lint terminent avant le démarrage de l’émulateur.
+Gradle termine avant le démarrage de l’émulateur, y compris avec `--with-gates`.
 L’instrumentation seule tourne ensuite avec Android. Une image Android complète
 conserve le rendu, SystemUI et le clavier ; ATD ne permet pas cette revue visuelle
 ([limites documentées par Android](https://developer.android.com/studio/test/managed-devices#enable-atd)).

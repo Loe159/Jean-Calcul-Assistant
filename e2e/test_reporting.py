@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from subprocess import CompletedProcess
 from report import visual_result, render
-from run import redact, SCENARIOS, check_instrumentation_results, complete_png, require_gradle_tasks
+from run import (SCENARIOS, check_instrumentation_results, complete_png, gradle_build_tasks,
+                 parse_args, redact, require_gradle_tasks)
 
 
 class EvidenceTests(unittest.TestCase):
@@ -45,7 +46,9 @@ class EvidenceTests(unittest.TestCase):
         reviews['regression_fixture']['status'] = 'FAIL'
         (self.directory / 'visual-review.json').write_text(json.dumps(reviews))
         self.assertEqual(render(self.directory), ('PASS', 'PASS'))
-        self.assertIn('NOT_RUN', (self.directory / 'report.md').read_text())
+        text = (self.directory / 'report.md').read_text()
+        self.assertIn('| Tests JVM | NOT_RUN |', text)
+        self.assertIn('| Lint | NOT_RUN |', text)
 
     def test_gradle_success_cannot_mask_xml_failure(self):
         (self.directory / 'TEST-device.xml').write_text(
@@ -70,6 +73,12 @@ class EvidenceTests(unittest.TestCase):
         result = CompletedProcess([], 1, '> Task :app:assembleDebug\n')
         with self.assertRaises(RuntimeError):
             require_gradle_tasks(result, ('assembleDebug',))
+
+    def test_build_task_selection(self):
+        apk_tasks = ('assembleDebug', 'assembleDebugAndroidTest')
+        self.assertEqual(gradle_build_tasks(parse_args([]).with_gates), apk_tasks)
+        self.assertEqual(gradle_build_tasks(parse_args(['--with-gates']).with_gates),
+                         apk_tasks + ('testDebugUnitTest', 'lintDebug'))
 
     def test_success_without_expected_task_cannot_use_old_apk(self):
         result = CompletedProcess([], 0, 'BUILD SUCCESSFUL\n')
