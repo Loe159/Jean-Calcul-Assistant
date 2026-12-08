@@ -11,6 +11,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -29,6 +30,13 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class VisualScenarioTest {
+    // The top bar settles after the pane spring and recompositions; wait for it instead of racing.
+    private fun openBrief(device: UiDevice) {
+        val button = device.wait(Until.findObject(By.desc("Ouvrir mon briefing")), 10000)
+        assertNotNull("The briefing button must be on the conversation top bar", button)
+        button.click()
+    }
+
     private fun openNotificationSettings(device: UiDevice, context: android.content.Context) {
         device.findObject(By.desc(context.getString(R.string.action_conversation_history))).click()
         device.wait(Until.findObject(By.desc(context.getString(R.string.route_settings))), 10000).click()
@@ -38,28 +46,41 @@ class VisualScenarioTest {
         // tap a row whose centre is inside the unobstructed middle of the screen.
         val safeTop = device.displayHeight / 4
         val safeBottom = device.displayHeight * 3 / 4
-        fun visibleTarget() = device.findObject(target)?.takeIf { row ->
-            row.visibleBounds.height() > 0 && row.visibleBounds.centerY() in safeTop..safeBottom
+        // Read a fresh hierarchy and tap in one go: the list keeps recomposing while it settles,
+        // so a node found a moment earlier can be stale.
+        fun tapVisibleTarget() = try {
+            freshObject(device, target)?.takeIf { row ->
+                row.visibleBounds.height() > 0 && row.visibleBounds.centerY() in safeTop..safeBottom
+            }?.let { it.click(); true } ?: false
+        } catch (_: StaleObjectException) {
+            false
         }
-        var item = device.wait(Until.findObject(target), 3000)?.let { visibleTarget() }
+        device.wait(Until.hasObject(By.text(context.getString(R.string.ui_model_provider_e8c7f5))), 10000)
+        if (tapVisibleTarget()) return
         for (reverse in listOf(false, true)) {
-            if (item != null) break
             for (step in 0 until 24) {
                 val startY = if (reverse) device.displayHeight / 4 else device.displayHeight * 3 / 4
                 device.swipe(device.displayWidth / 2, startY,
                     device.displayWidth / 2, device.displayHeight / 2, 30)
                 device.waitForIdle(750)
-                item = visibleTarget()
-                if (item != null) break
+                if (tapVisibleTarget()) return
             }
         }
-        (item ?: throw AssertionError("Notification preferences are not reachable")).click()
+        throw AssertionError("Notification preferences are not reachable")
     }
 
     private fun jumpToBriefNotifications(device: UiDevice) {
-        val shortcut = device.wait(Until.findObject(By.text("Voir les notifications")), 10000)
-            ?: throw AssertionError("Missing shortcut to the Notifications card")
-        shortcut.click()
+        // The header chip and the card title share the label; the chip is the topmost one.
+        val label = By.text("Notifications")
+        device.wait(Until.hasObject(label), 10000)
+        repeat(3) {
+            try {
+                device.findObjects(label).minByOrNull { it.visibleBounds.top }?.let { it.click(); return }
+            } catch (_: StaleObjectException) {
+                device.waitForIdle(500)
+            }
+        }
+        throw AssertionError("Missing shortcut to the Notifications card")
     }
 
     // Some devices deliver Compose accessibility updates late; drop UiAutomation's node cache so
@@ -117,7 +138,16 @@ class VisualScenarioTest {
             throw AssertionError("Cuisine control is not reachable: $selector")
         }
         fun click(selector: BySelector, reverseFirst: Boolean = false) = find(selector, reverseFirst).click()
-        fun await(selector: BySelector) = assertTrue(device.wait(Until.hasObject(selector), 10000))
+        // Cooking steps swap in place; poll a fresh hierarchy so a cached previous step can't hide the next one.
+        fun shows(selector: BySelector, timeoutMs: Long = 10_000): Boolean {
+            val deadline = SystemClock.uptimeMillis() + timeoutMs
+            while (freshObject(device, selector) == null) {
+                if (SystemClock.uptimeMillis() >= deadline) return false
+                SystemClock.sleep(250)
+            }
+            return true
+        }
+        fun await(selector: BySelector) = assertTrue("Not shown: $selector", shows(selector))
         fun captureStage(name: String) {
             device.waitForIdle()
             SystemClock.sleep(250)
@@ -138,12 +168,24 @@ class VisualScenarioTest {
         captureStage("food_brief_recommendation")
         findBriefControl(device, text(R.string.food_brief_open)).click()
         await(text(R.string.food_start_cooking))
-        click(text(R.string.food_portions))
-        checkNotNull(device.wait(Until.findObject(By.text("4")), 5000)).click()
+        // The recipe page uses an inline − n + stepper, disabled while the recipe rescales.
+        // A tap during the scroll that brings it into view only stops the scroll, so retry.
+        val morePortions = By.desc(context.getString(R.string.food_more_servings))
+        for (portions in 3..4) {
+            val shown = By.desc(context.resources.getQuantityString(R.plurals.food_portion_count, portions, portions))
+            var taps = 0
+            do {
+                find(morePortions)
+                device.waitForIdle(500)
+                device.wait(Until.findObject(By.copy(morePortions).enabled(true)), 5000)?.click()
+            } while (!shows(shown, 3000) && ++taps < 3)
+            assertTrue("The stepper shows $portions portions", shows(shown, 0))
+        }
         find(By.textContains("300 g"))
         captureStage("food_recipe")
         assertTrue(fixture.completions.isEmpty())
-        click(text(R.string.food_start_cooking), reverseFirst = true)
+        // A floating button pinned above the navigation bar: scrolling never centres it.
+        checkNotNull(device.wait(Until.findObject(text(R.string.food_start_cooking)), 5000)).click()
         await(By.text("Faire chauffer l’eau"))
         click(By.textStartsWith("Lancer "))
         device.wait(Until.findObject(text(R.string.food_next_step_button)), 5000).click()
@@ -351,7 +393,7 @@ class VisualScenarioTest {
                         assertTrue("Right swipe must return to conversation",
                             device.wait(Until.gone(By.desc("Personnaliser le brief")), 12000))
                         // Re-open using the accessible button; screenshot shows the briefing.
-                        device.findObject(By.desc("Ouvrir mon briefing")).click()
+                        openBrief(device)
                         assertTrue(device.wait(Until.hasObject(By.desc("Personnaliser le brief")), 12000))
                         assertTrue("Brief stays accessible on second opening",
                             device.hasObject(By.desc("Personnaliser le brief")))
@@ -366,7 +408,7 @@ class VisualScenarioTest {
                         repo.record("brief-test-3", "com.android.systemui",
                             "Information", "Alerte synthétique", null, now - 200)
                         NotificationActivityFeed.notifyChanged()
-                        device.findObject(By.desc("Ouvrir mon briefing")).click()
+                        openBrief(device)
                         jumpToBriefNotifications(device)
                         assertTrue("Unclassified notifications are counted in the Today preview",
                             device.wait(Until.hasObject(By.text("3 Aujourd’hui")), 5000))
@@ -405,7 +447,7 @@ class VisualScenarioTest {
                         repo.record("archive-synthetic", "com.android.settings",
                             "Notification archivée", "Archive consultable dans les paramètres", null, now)
                         NotificationActivityFeed.notifyChanged()
-                        device.findObject(By.desc("Ouvrir mon briefing")).click()
+                        openBrief(device)
                         jumpToBriefNotifications(device)
                         openBriefNotificationList(device)
                         findBriefControl(device, By.desc("Actions pour cette notification")).click()
@@ -418,7 +460,8 @@ class VisualScenarioTest {
                         openNotificationSettings(device, context)
                         val archiveLink = By.text("Archives du briefing")
                         var attempts = 0
-                        while (!device.hasObject(archiveLink) && attempts++ < 8) {
+                        // At 200 % font scale the link sits ~20 swipes down the page.
+                        while (freshObject(device, archiveLink) == null && attempts++ < 30) {
                             device.swipe(device.displayWidth / 2, device.displayHeight * 3 / 4,
                                 device.displayWidth / 2, device.displayHeight / 2, 32)
                             device.waitForIdle(750)
@@ -439,7 +482,7 @@ class VisualScenarioTest {
                         repo.record("restore-synthetic", "com.android.settings",
                             "Archive à restaurer", "Contenu local conservé", null, now)
                         NotificationActivityFeed.notifyChanged()
-                        device.findObject(By.desc("Ouvrir mon briefing")).click()
+                        openBrief(device)
                         jumpToBriefNotifications(device)
                         val thread = By.textContains("Archive à restaurer")
                         val y = findBriefControl(device, thread).visibleBounds.centerY()
@@ -458,7 +501,8 @@ class VisualScenarioTest {
                         openNotificationSettings(device, context)
                         val archiveLink = By.text("Archives du briefing")
                         var attempts = 0
-                        while (!device.hasObject(archiveLink) && attempts++ < 8) {
+                        // At 200 % font scale the link sits ~20 swipes down the page.
+                        while (freshObject(device, archiveLink) == null && attempts++ < 30) {
                             device.swipe(device.displayWidth / 2, device.displayHeight * 3 / 4,
                                 device.displayWidth / 2, device.displayHeight / 2, 32)
                             device.waitForIdle(750)
@@ -491,7 +535,7 @@ class VisualScenarioTest {
                             "a promotional advertisement", 0.9998,
                         ))
                         NotificationActivityFeed.notifyChanged()
-                        device.findObject(By.desc("Ouvrir mon briefing")).click()
+                        openBrief(device)
                         assertTrue(device.wait(Until.hasObject(By.desc("Personnaliser le brief")), 12000))
                         jumpToBriefNotifications(device)
                         openBriefNotificationList(device)
@@ -547,7 +591,7 @@ class VisualScenarioTest {
                         repo.record("mastra-pending", "com.android.settings", "Nouveautés", "Les nouveautés de la semaine",
                             null, now - 1, fingerprint = "fp-pending", queueForRemote = true)
                         NotificationActivityFeed.notifyChanged()
-                        device.findObject(By.desc("Ouvrir mon briefing")).click()
+                        openBrief(device)
                         assertTrue(device.wait(Until.hasObject(By.desc("Personnaliser le brief")), 12000))
                         jumpToBriefNotifications(device)
                         openBriefNotificationList(device)
@@ -567,7 +611,7 @@ class VisualScenarioTest {
                         repo.record("swipe-synthetic", "com.android.settings",
                             "Test de glissement", "Test local", null, now)
                         NotificationActivityFeed.notifyChanged()
-                        device.findObject(By.desc("Ouvrir mon briefing")).click()
+                        openBrief(device)
                         assertTrue(device.wait(Until.hasObject(By.desc("Personnaliser le brief")), 12000))
                         jumpToBriefNotifications(device)
                         openBriefNotificationList(device)
