@@ -26,7 +26,13 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
+// Image hosts such as Wikimedia reject generic client identifiers (HTTP 403), so name the app.
+internal const val RECIPE_IMAGE_USER_AGENT = "Jean-Calcul-Recipe-Images (+https://github.com/Loe159/Jean-Calcul-Assistant)"
+
 private val recipeImages by lazy { OkHttpClient.Builder().callTimeout(8, TimeUnit.SECONDS).build() }
+
+internal fun recipePictureRequest(url: String): Request =
+    Request.Builder().url(url).header("User-Agent", RECIPE_IMAGE_USER_AGENT).build()
 
 @Composable
 internal fun RecipePicture(
@@ -58,7 +64,7 @@ internal fun RecipePicture(
 
 private fun loadRecipePicture(url: String): Bitmap? {
     return try {
-        val request = Request.Builder().url(url).build()
+        val request = recipePictureRequest(url)
         recipeImages.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
             val body = response.body
