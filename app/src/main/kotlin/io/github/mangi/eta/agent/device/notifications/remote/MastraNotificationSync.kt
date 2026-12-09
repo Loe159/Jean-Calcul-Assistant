@@ -136,17 +136,31 @@ internal class MastraNotificationSync(
         private val dirty = AtomicBoolean(false)
         private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "mastra-notification-sync") }
 
-        /** Coalesces bursts into one batch; a running job picks up new work itself. */
-        fun request(context: Context, delayMs: Long = 3_000) {
+        /**
+         * Notifications whose value expires within minutes (a new marketplace listing can be sold
+         * before Doze lets a regular job run). They are sent with an expedited job.
+         */
+        fun isTimeSensitive(packageName: String, channelId: String?): Boolean =
+            packageName == "fr.leboncoin" && channelId == "mysearch"
+
+        /**
+         * Coalesces bursts into one batch; a running job picks up new work itself.
+         * [urgent] replaces a pending regular job with an expedited one, which Doze does not defer.
+         */
+        fun request(context: Context, delayMs: Long = 3_000, urgent: Boolean = false) {
             if (!MastraConnection.enabled(context)) return
             if (running.get()) { dirty.set(true); return }
             val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
-            if (scheduler.getPendingJob(JOB_ID) != null) return
-            scheduler.schedule(JobInfo.Builder(JOB_ID, ComponentName(context, MastraNotificationSyncJob::class.java))
+            val pending = scheduler.getPendingJob(JOB_ID)
+            if (pending != null && (!urgent || pending.isExpedited)) return
+            val builder = JobInfo.Builder(JOB_ID, ComponentName(context, MastraNotificationSyncJob::class.java))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setMinimumLatency(delayMs)
                 .setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
-                .build())
+            // Expedited jobs cannot have a minimum latency; the batch then holds what is queued now.
+            if (urgent) builder.setExpedited(true) else builder.setMinimumLatency(delayMs)
+            val result = runCatching { scheduler.schedule(builder.build()) }.getOrDefault(JobScheduler.RESULT_FAILURE)
+            // Out of expedited quota: fall back to an immediate regular job rather than losing the request.
+            if (urgent && result != JobScheduler.RESULT_SUCCESS) request(context, delayMs = 0)
         }
 
         internal fun execute(context: Context, done: (Boolean) -> Unit) {

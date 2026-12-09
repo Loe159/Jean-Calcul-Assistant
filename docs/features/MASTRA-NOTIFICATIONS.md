@@ -11,6 +11,9 @@ conserve, envoie, puis **vérifie et exécute**. Référence serveur : `homelab-
    et une **révision** qui augmente à chaque changement de contenu. La clé Android ne quitte jamais le téléphone.
 2. Si le homelab est associé, la ligne passe `sync_state=QUEUED` et `MastraNotificationSync.request`
    planifie un job `JobScheduler` (réseau requis, regroupement 3 s, backoff exponentiel). Pas de polling.
+   Les alertes de recherche sauvegardée Leboncoin (`fr.leboncoin`, canal `mysearch`) partent en job
+   **accéléré** (`setExpedited`), que Doze ne diffère pas : une annonce peut partir en quelques minutes.
+   Quota accéléré épuisé : repli sur un job normal immédiat.
 3. Le job envoie des lots ≤ 50 signés HMAC (`MastraNotificationClient`), après `NotificationPrivacyFilter`
    (codes numériques masqués, `redactions: ["NUMERIC_CODE"]`). Ni icône ni pièce jointe.
    Le homelab applique d’abord ses règles. Le mode OpenAI est activable côté serveur avec l’accord
