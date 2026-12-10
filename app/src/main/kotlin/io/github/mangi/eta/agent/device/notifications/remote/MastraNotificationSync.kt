@@ -145,23 +145,49 @@ internal class MastraNotificationSync(
 
         /**
          * Coalesces bursts into one batch; a running job picks up new work itself.
-         * [urgent] replaces a pending regular job with an expedited one, which Doze does not defer.
+         * [urgent] always replaces the pending job, even a retry pushed back after failures, with an
+         * expedited one, which Doze does not defer.
          */
         fun request(context: Context, delayMs: Long = 3_000, urgent: Boolean = false) {
             if (!MastraConnection.enabled(context)) return
             if (running.get()) { dirty.set(true); return }
             val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
-            val pending = scheduler.getPendingJob(JOB_ID)
-            if (pending != null && (!urgent || pending.isExpedited)) return
+            if (!urgent && scheduler.getPendingJob(JOB_ID) != null) return
+            // Out of expedited quota: fall back to an immediate regular job rather than losing the request.
+            if (urgent && schedule(context, scheduler, delayMs = 0, expedited = true)) return
+            schedule(context, scheduler, if (urgent) 0 else delayMs, expedited = false)
+        }
+
+        private fun schedule(context: Context, scheduler: JobScheduler, delayMs: Long, expedited: Boolean): Boolean {
             val builder = JobInfo.Builder(JOB_ID, ComponentName(context, MastraNotificationSyncJob::class.java))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
             // Expedited jobs cannot have a minimum latency; the batch then holds what is queued now.
-            if (urgent) builder.setExpedited(true) else builder.setMinimumLatency(delayMs)
-            val result = runCatching { scheduler.schedule(builder.build()) }.getOrDefault(JobScheduler.RESULT_FAILURE)
-            // Out of expedited quota: fall back to an immediate regular job rather than losing the request.
-            if (urgent && result != JobScheduler.RESULT_SUCCESS) request(context, delayMs = 0)
+            if (expedited) builder.setExpedited(true) else builder.setMinimumLatency(delayMs)
+            return runCatching { scheduler.schedule(builder.build()) }.getOrDefault(JobScheduler.RESULT_FAILURE) ==
+                JobScheduler.RESULT_SUCCESS
         }
+
+        /** Android's own backoff grows to 5 h; after a long outage (homelab off) the queue must restart within minutes. */
+        internal const val MAX_RETRY_DELAY_MS = 5 * 60_000L
+
+        /** 30 s, 1 min, 2 min, 4 min, then 5 min for every later consecutive failure. */
+        internal fun retryDelayMs(consecutiveFailures: Int): Long =
+            (30_000L shl (consecutiveFailures - 1).coerceIn(0, 4)).coerceAtMost(MAX_RETRY_DELAY_MS)
+
+        /** Called once the job has finished: schedules our own capped retry instead of Android's backoff. */
+        internal fun afterRun(context: Context, retry: Boolean) {
+            val prefs = context.applicationContext.getSharedPreferences(RETRY_PREFS, Context.MODE_PRIVATE)
+            if (!retry) { prefs.edit().remove(KEY_FAILURES).apply(); return }
+            val failures = prefs.getInt(KEY_FAILURES, 0) + 1
+            prefs.edit().putInt(KEY_FAILURES, failures).apply()
+            if (!MastraConnection.enabled(context)) return
+            val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
+            schedule(context, scheduler, retryDelayMs(failures), expedited = false)
+        }
+
+        private const val RETRY_PREFS = "mastra_notification_sync"
+        private const val KEY_FAILURES = "consecutive_failures"
 
         internal fun execute(context: Context, done: (Boolean) -> Unit) {
             executor.execute {
@@ -187,10 +213,17 @@ internal class MastraNotificationSync(
     }
 }
 
-/** Runs [MastraNotificationSync] off the main thread; Android reschedules with backoff on failure. */
+/**
+ * Runs [MastraNotificationSync] off the main thread. On failure the job reschedules itself with a delay
+ * capped at a few minutes; Android's backoff only applies when the system stops the job.
+ */
 class MastraNotificationSyncJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
-        MastraNotificationSync.execute(this) { retry -> jobFinished(params, retry) }
+        MastraNotificationSync.execute(this) { retry ->
+            // Finish first: scheduling the same job id while it runs would stop it.
+            jobFinished(params, false)
+            MastraNotificationSync.afterRun(applicationContext, retry)
+        }
         return true
     }
     override fun onStopJob(params: JobParameters): Boolean = true

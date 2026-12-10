@@ -13,7 +13,10 @@ conserve, envoie, puis **vérifie et exécute**. Référence serveur : `homelab-
    planifie un job `JobScheduler` (réseau requis, regroupement 3 s, backoff exponentiel). Pas de polling.
    Les alertes de recherche sauvegardée Leboncoin (`fr.leboncoin`, canal `mysearch`) partent en job
    **accéléré** (`setExpedited`), que Doze ne diffère pas : une annonce peut partir en quelques minutes.
-   Quota accéléré épuisé : repli sur un job normal immédiat.
+   Quota accéléré épuisé : repli sur un job normal immédiat. Une alerte Leboncoin remplace toujours le job
+   en attente, même un nouvel essai repoussé après des échecs.
+   Après un échec, le job se replanifie lui-même : 30 s, 1, 2, 4 min puis toutes les 5 min (le backoff
+   Android montait jusqu'à 5 h et bloquait la file après une longue coupure du homelab).
 3. Le job envoie des lots ≤ 50 signés HMAC (`MastraNotificationClient`), après `NotificationPrivacyFilter`
    (codes numériques masqués, `redactions: ["NUMERIC_CODE"]`). Ni icône ni pièce jointe.
    Le homelab applique d’abord ses règles. Le mode OpenAI est activable côté serveur avec l’accord

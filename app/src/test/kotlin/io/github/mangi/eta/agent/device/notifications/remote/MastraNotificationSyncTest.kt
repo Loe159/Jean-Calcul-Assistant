@@ -203,4 +203,10 @@ class MastraNotificationSyncTest {
         assertFalse(MastraNotificationSync.isTimeSensitive("fr.leboncoin", null))
         assertFalse(MastraNotificationSync.isTimeSensitive("fr.vinted", "mysearch"))
     }
+
+    @Test fun retryDelayDoublesThenStaysUnderFiveMinutes() {
+        assertEquals(listOf(30_000L, 60_000L, 120_000L, 240_000L, 300_000L, 300_000L),
+            listOf(1, 2, 3, 4, 5, 40).map(MastraNotificationSync::retryDelayMs))
+        assertEquals(30_000L, MastraNotificationSync.retryDelayMs(0))
+    }
 }
