@@ -20,7 +20,10 @@ import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Add
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -56,8 +59,37 @@ internal data class ShoppingTabUi(
     val total: Int = 0,
     val storeMode: Boolean = false,
     val query: String = "",
-) {
-    val basketRows: List<ShoppingRowUi> get() = groups.flatMap { it.rows }.filter { it.state == ShoppingRowState.IN_BASKET }
+    val basketRows: List<ShoppingRowUi> = groups.flatMap { it.rows }.filter { it.state == ShoppingRowState.IN_BASKET },
+    val stockableInBasket: Int = basketRows.count { it.canStock },
+)
+
+@Serializable
+internal data class PutAwayChoice(val productId: Long? = null, val newProductName: String? = null, val locationId: Long? = null)
+
+internal fun ShoppingRowUi.defaultPutAwayChoice(catalog: CatalogResponse?) = PutAwayChoice(
+    productId = row.grocyProductId,
+    locationId = catalog?.products?.firstOrNull { it.id == row.grocyProductId }?.locationId,
+)
+
+internal fun ShoppingRowUi.putAwayLines(choice: PutAwayChoice, locations: Set<Long>): List<PutAwayLine> {
+    val location = choice.locationId?.takeIf { it in locations } ?: return emptyList()
+    val product = row.grocyProductId ?: choice.productId
+    val newName = choice.newProductName?.trim()?.takeIf { it.isNotEmpty() }
+    if (product == null && newName == null) return emptyList()
+    return row.lines.filter { it.state == ShoppingItemState.IN_BASKET }.mapNotNull { line ->
+        val unit = line.quantity.grocyQuId ?: return@mapNotNull null
+        PutAwayLine(line.id, line.revision, ShoppingQuantity(line.quantity.amount, unit), location, null,
+            grocyProductId = product, newProduct = if (product == null && newName != null) PutAwayNewProduct(newName, unit) else null)
+    }
+}
+
+@Serializable
+internal data class PutAwayAttempt(val id: String, val lines: List<PutAwayLine>) {
+    fun forLines(next: List<PutAwayLine>) = if (lines == next) this else new(next)
+
+    companion object {
+        fun new(lines: List<PutAwayLine>) = PutAwayAttempt(UUID.randomUUID().toString(), lines)
+    }
 }
 
 internal class ShoppingTabActions(
@@ -257,8 +289,11 @@ internal fun ShoppingBottomAction(state: ShoppingTabUi, onPutAway: () -> Unit) {
         Icon(CuisineIcons.Fridge, null, Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp))
         Text(
-            if (state.storeMode) stringResource(R.string.food_finish_shopping)
-            else pluralStringResource(R.plurals.food_put_away_count, state.inBasket, state.inBasket),
+            when {
+                state.storeMode -> stringResource(R.string.food_finish_shopping)
+                state.stockableInBasket == 0 || state.stockableInBasket != state.inBasket -> stringResource(R.string.food_put_away_title)
+                else -> pluralStringResource(R.plurals.food_put_away_count, state.stockableInBasket, state.stockableInBasket)
+            },
             style = COUITheme.textStyles.buttonL,
         )
     }
@@ -268,34 +303,39 @@ internal fun ShoppingBottomAction(state: ShoppingTabUi, onPutAway: () -> Unit) {
 @Composable
 internal fun PutAwaySheet(
     rows: List<ShoppingRowUi>,
-    locationName: (ShoppingRowUi) -> String?,
+    locationName: @Composable (ShoppingRowUi) -> String?,
+    needsProduct: (ShoppingRowUi) -> Boolean,
+    stockableCount: Int,
     busy: Boolean,
     error: String?,
     onClose: () -> Unit,
+    onEdit: (ShoppingRowUi) -> Unit,
     onConfirm: () -> Unit,
 ) {
-    FoodSheet(stringResource(R.string.food_put_away_title), onClose) {
-        val stockable = rows.filter { it.canStock }
-        FoodSupporting(pluralStringResource(R.plurals.food_put_away_detail, stockable.size, stockable.size))
+    FoodSheet(stringResource(R.string.food_put_away_sheet_title), onClose) {
+        FoodSupporting(if (stockableCount == 0) stringResource(R.string.food_put_away_no_ready_items)
+            else pluralStringResource(R.plurals.food_put_away_detail, stockableCount, stockableCount))
+        if (stockableCount in 1 until rows.size) FoodSupporting(stringResource(R.string.food_put_away_remaining))
         Card(Modifier.fillMaxWidth()) {
             CardListGroup {
                 rows.forEach { row ->
                     item {
-                        BasicComponent(
-                            title = row.row.name,
-                            summary = if (row.canStock) locationName(row) else stringResource(R.string.food_put_away_needs_product),
-                            endActions = {
-                                Text(row.row.quantity.label(),
-                                    style = COUITheme.textStyles.headlineXS)
-                            },
-                        )
+                        val title = stringResource(R.string.food_consumed_amount, row.row.name, row.row.quantity.label())
+                        if (row.row.quantity.grocyQuId == null) {
+                            BasicComponent(title = title, summary = stringResource(R.string.food_put_away_unknown_unit))
+                        } else {
+                            ArrowPreference(title = title, summary = when {
+                                needsProduct(row) -> stringResource(R.string.food_put_away_needs_product)
+                                else -> locationName(row) ?: stringResource(R.string.food_put_away_choose_location)
+                            }, enabled = !busy, onClick = { onEdit(row) })
+                        }
                     }
                 }
             }
         }
         error?.let { FoodErrorMessage(it) }
         FoodAction(R.string.food_later, onClick = onClose)
-        FoodAction(R.string.food_stock_update, primary = true, enabled = !busy && stockable.isNotEmpty(), onClick = onConfirm)
+        FoodAction(R.string.food_stock_update, primary = true, enabled = !busy && stockableCount > 0, onClick = onConfirm)
     }
 }
 
@@ -343,9 +383,13 @@ internal fun rememberShoppingTab(snackbars: SnackbarHostState): ShoppingTabHolde
     var catalog by remember { mutableStateOf<CatalogResponse?>(null) }
     var editing by remember { mutableStateOf<String?>(null) }
     var puttingAway by rememberSaveable { mutableStateOf(false) }
-    var putAwayId by rememberSaveable { mutableStateOf<String?>(null) }
+    var putAwayEditing by rememberSaveable { mutableStateOf<String?>(null) }
+    var choicesJson by rememberSaveable { mutableStateOf("{}") }
+    val choices = remember(choicesJson) { Json.decodeFromString<Map<String, PutAwayChoice>>(choicesJson) }
+    var attemptJson by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var putAwayFailure by remember { mutableStateOf<FoodResult.Failure?>(null) }
+    var putAwayMessages by remember { mutableStateOf<List<String>>(emptyList()) }
 
     LaunchedEffect(repo, refresh) {
         failure = repo.refreshShopping() as? FoodResult.Failure
@@ -358,6 +402,14 @@ internal fun rememberShoppingTab(snackbars: SnackbarHostState): ShoppingTabHolde
     val projection = response?.let { projectShopping(snapshot?.items.orEmpty(), it.aisles) }
     val (groups, stocked) = projection?.toTabUi(titles, query, storeMode) ?: (emptyList<ShoppingGroupUi>() to emptyList())
     val errorText = failure?.let { stringResource(it.error.label()) }
+    val locations = catalog?.locations.orEmpty().filter { it.id > 0 }
+    val locationIds = locations.map { it.id }.toSet()
+    val basketRows = response?.let {
+        projectShopping(snapshot?.items.orEmpty().filter { item -> item.state == ShoppingItemState.IN_BASKET }, it.aisles)
+            .toTabUi(titles, "", false).first.flatMap { group -> group.rows }
+    }.orEmpty()
+    fun choiceFor(row: ShoppingRowUi) = choices[row.key] ?: row.defaultPutAwayChoice(catalog)
+    val linesByRow = basketRows.associate { it.key to it.putAwayLines(choiceFor(it), locationIds) }
     val state = ShoppingTabUi(
         state = when {
             response != null -> CuisineContentState.READY
@@ -373,6 +425,8 @@ internal fun rememberShoppingTab(snackbars: SnackbarHostState): ShoppingTabHolde
         total = (projection?.remainingCount ?: 0) + (projection?.inBasketCount ?: 0),
         storeMode = storeMode,
         query = query,
+        basketRows = basketRows,
+        stockableInBasket = linesByRow.count { it.value.isNotEmpty() },
     )
 
     fun write(action: suspend () -> FoodResult<*>, done: () -> Unit = {}) {
@@ -415,7 +469,7 @@ internal fun rememberShoppingTab(snackbars: SnackbarHostState): ShoppingTabHolde
         onStoreMode = { storeMode = it },
         onPutAway = {
             putAwayFailure = null
-            putAwayId = UUID.randomUUID().toString()
+            putAwayMessages = emptyList()
             puttingAway = true
         },
         onRetry = { refresh++ },
@@ -446,36 +500,63 @@ internal fun rememberShoppingTab(snackbars: SnackbarHostState): ShoppingTabHolde
             })
         }
         if (puttingAway) {
-            val rows = state.basketRows
-            val products = catalog?.products.orEmpty().associateBy { it.id }
-            val locations = catalog?.locations.orEmpty().associate { it.id to it.name }
-            PutAwaySheet(
-                rows, locationName = { row -> row.row.grocyProductId?.let { products[it]?.locationId }?.let(locations::get) },
-                busy = busy, error = putAwayFailure?.let { stringResource(it.error.label()) }, onClose = { puttingAway = false },
-            ) {
-                val lines = rows.filter { it.canStock }.flatMap { row ->
-                    val location = products[row.row.grocyProductId]?.locationId ?: return@flatMap emptyList()
-                    row.row.lines.filter { it.state == ShoppingItemState.IN_BASKET }.mapNotNull { line ->
-                        val unit = line.quantity.grocyQuId ?: return@mapNotNull null
-                        PutAwayLine(line.id, line.revision, ShoppingQuantity(line.quantity.amount, unit), location, null,
-                            grocyProductId = line.grocyProductId)
-                    }
-                }
-                val operationId = putAwayId ?: UUID.randomUUID().toString().also { putAwayId = it }
-                if (busy) return@PutAwaySheet
-                busy = true
-                scope.launch {
-                    // The same operation id is reused on retry, so a lost answer never stocks twice.
-                    when (val result = repo.putAway(PutAwayRequest(operationId, lines))) {
-                        is FoodResult.Success -> {
-                            puttingAway = false
-                            putAwayId = null
-                            val applied = result.value.lines.count { it.state == ShoppingOperationLineState.APPLIED }
-                            snackbars.showSnackbar(if (applied == result.value.lines.size) stockedMessage else notStockable)
+            val rowToEdit = basketRows.firstOrNull { it.key == putAwayEditing }
+            if (rowToEdit != null) {
+                PutAwayRowSheet(rowToEdit, choiceFor(rowToEdit), catalog?.products.orEmpty(), locations,
+                    onClose = { putAwayEditing = null }, onSave = { choice ->
+                        choicesJson = Json.encodeToString(choices + (rowToEdit.key to choice))
+                        putAwayEditing = null
+                        putAwayFailure = null
+                        putAwayMessages = emptyList()
+                    })
+            } else {
+                PutAwaySheet(
+                    rows = basketRows,
+                    locationName = { row -> locations.firstOrNull { it.id == choiceFor(row).locationId }?.let { locationName(it) } },
+                    needsProduct = { row -> choiceFor(row).let { it.productId == null && it.newProductName == null } },
+                    stockableCount = state.stockableInBasket,
+                    busy = busy,
+                    error = putAwayFailure?.let { stringResource(it.error.label()) }
+                        ?: putAwayMessages.takeIf { it.isNotEmpty() }?.joinToString("\n"),
+                    onClose = { if (!busy) puttingAway = false },
+                    onEdit = { putAwayEditing = it.key },
+                ) {
+                    val lines = linesByRow.values.flatten()
+                    if (busy || lines.isEmpty()) return@PutAwaySheet
+                    val attempt = attemptJson?.let { Json.decodeFromString<PutAwayAttempt>(it).forLines(lines) }
+                        ?: PutAwayAttempt.new(lines)
+                    attemptJson = Json.encodeToString(attempt)
+                    putAwayFailure = null
+                    putAwayMessages = emptyList()
+                    busy = true
+                    scope.launch {
+                        val message = when (val result = repo.putAway(PutAwayRequest(attempt.id, lines))) {
+                            is FoodResult.Success -> {
+                                val blocked = result.value.lines.filter {
+                                    it.state == ShoppingOperationLineState.NEEDS_PRODUCT ||
+                                        it.state == ShoppingOperationLineState.NEEDS_CONVERSION
+                                }
+                                if (blocked.isNotEmpty()) {
+                                    putAwayMessages = blocked.map { line ->
+                                        val name = basketRows.firstOrNull { row -> row.row.lines.any { it.id == line.itemId } }?.row?.name
+                                        listOfNotNull(name, line.message ?: notStockable).joinToString(" : ")
+                                    }.distinct()
+                                    null
+                                } else {
+                                    puttingAway = false
+                                    if (result.value.state != OperationState.UNCERTAIN) attemptJson = null
+                                    if (result.value.lines.all { it.state == ShoppingOperationLineState.APPLIED } &&
+                                        state.stockableInBasket == basketRows.size) stockedMessage else notStockable
+                                }
+                            }
+                            is FoodResult.Failure -> {
+                                putAwayFailure = result
+                                null
+                            }
                         }
-                        is FoodResult.Failure -> putAwayFailure = result
+                        busy = false
+                        message?.let { snackbars.showSnackbar(it) }
                     }
-                    busy = false
                 }
             }
         }

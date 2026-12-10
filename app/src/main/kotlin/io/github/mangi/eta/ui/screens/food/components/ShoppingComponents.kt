@@ -2,6 +2,18 @@ package io.github.mangi.eta.ui.screens.food.components
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import io.github.mangi.eta.food.CatalogProduct
+import io.github.mangi.eta.food.PantryLocation
+import io.github.mangi.eta.ui.screens.food.foldForSearch
+import io.github.mangi.eta.ui.components.coui.CouiSearchBarBox
+import io.github.mangi.eta.ui.screens.food.PutAwayChoice
+import io.github.mangi.eta.ui.screens.food.ShoppingRowUi
+import io.github.mangi.eta.ui.screens.food.locationName
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -88,6 +100,62 @@ internal fun ShoppingItemRow(
             holdDownState = pressed, enabled = enabled,
             insideMargin = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         )
+    }
+}
+
+@Composable
+internal fun PutAwayRowSheet(
+    row: ShoppingRowUi,
+    initial: PutAwayChoice,
+    products: List<CatalogProduct>,
+    locations: List<PantryLocation>,
+    onClose: () -> Unit,
+    onSave: (PutAwayChoice) -> Unit,
+) {
+    var query by rememberSaveable(row.key) { mutableStateOf(row.row.name) }
+    var productId by rememberSaveable(row.key) { mutableStateOf(initial.productId) }
+    var newName by rememberSaveable(row.key) { mutableStateOf(initial.newProductName) }
+    var locationId by rememberSaveable(row.key) { mutableStateOf(initial.locationId) }
+    val fixedProductId = row.row.grocyProductId
+    FoodSheet(stringResource(R.string.food_put_away_item_title), onClose) {
+        FoodHeading(row.row.name)
+        if (fixedProductId == null) {
+            when {
+                newName != null -> FoodTextField(newName.orEmpty(), { newName = it },
+                    label = stringResource(R.string.food_scan_suggested_name))
+                productId != null -> products.firstOrNull { it.id == productId }?.let { FoodSupporting(it.name) }
+                else -> {
+                    CouiSearchBarBox(query, { query = it }, stringResource(R.string.food_catalog_search))
+                    val name = query.trim()
+                    val needle = name.foldForSearch()
+                    val matches = products.asSequence().filter { it.name.foldForSearch().contains(needle) }.take(8).toList()
+                    if (matches.isNotEmpty() || name.isNotEmpty()) Card {
+                        CardListGroup {
+                            matches.forEach { product ->
+                                item { ArrowPreference(title = product.name, onClick = {
+                                    productId = product.id
+                                    if (locationId == null) locationId = product.locationId
+                                }) }
+                            }
+                            if (name.isNotEmpty()) item {
+                                ArrowPreference(title = stringResource(R.string.food_new_product, name), onClick = { newName = name })
+                            }
+                        }
+                    }
+                }
+            }
+            if (productId != null || newName != null) FoodAction(R.string.food_catalog_search) {
+                productId = null
+                newName = null
+            }
+        }
+        FoodChoices(stringResource(R.string.food_location), locations.map { (it.id as Long?) to locationName(it) }, locationId) {
+            locationId = it
+        }
+        FoodAction(R.string.food_save, primary = true, enabled = locations.any { it.id == locationId } &&
+            (fixedProductId != null || productId != null || !newName.isNullOrBlank())) {
+            onSave(PutAwayChoice(fixedProductId ?: productId, newName?.trim(), locationId))
+        }
     }
 }
 

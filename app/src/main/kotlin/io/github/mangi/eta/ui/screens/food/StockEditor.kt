@@ -91,6 +91,7 @@ internal fun StockEditor(
     pantry: PantryResponse?,
     onClose: () -> Unit,
     onWrite: () -> Unit,
+    onAdded: (OperationResult, PantryAddRequest, String, String?) -> Unit = { _, _, _, _ -> },
     pendingBarcode: String? = null,
     visible: Boolean = true,
     onBarcodeHandled: () -> Unit = {},
@@ -132,6 +133,7 @@ internal fun StockEditor(
 
     val places = (catalog?.locations ?: pantry?.locations.orEmpty()).filter { it.id > 0 }
     val selectedLocation = draft.location ?: places.firstOrNull()?.id
+    val selectedLocationName = places.firstOrNull { it.id == selectedLocation }?.let { locationName(it) }
     val selectedId = item?.grocyProductId ?: draft.productId
     val fallbackProducts = remember(pantry) {
         pantry?.items.orEmpty().map { CatalogProduct(it.grocyProductId, it.name, it.unit, it.locationId, it.minStockAmount) }
@@ -185,7 +187,12 @@ internal fun StockEditor(
                 when (write) {
                     is FoodResult.Success -> {
                         result = write.value
-                        onWrite()
+                        if (add != null && item == null && write.value.state == OperationState.SUCCEEDED) {
+                            onAdded(write.value, add, draft.productName ?: requireNotNull(draft.newProduct).trim(),
+                                selectedLocationName)
+                        } else {
+                            onWrite()
+                        }
                         if (write.value.state == OperationState.SUCCEEDED) onClose()
                     }
                     is FoodResult.Failure -> error = write
@@ -333,7 +340,7 @@ private fun StockProductPicker(
 }
 
 @Composable
-private fun locationName(location: PantryLocation): String = when (location.name.lowercase()) {
+internal fun locationName(location: PantryLocation): String = when (location.name.lowercase()) {
     "fridge", "refrigerator", "frigo" -> stringResource(R.string.food_fridge)
     "freezer" -> stringResource(R.string.food_freezer)
     "cupboards", "pantry", "cupboard" -> stringResource(R.string.food_cupboards)

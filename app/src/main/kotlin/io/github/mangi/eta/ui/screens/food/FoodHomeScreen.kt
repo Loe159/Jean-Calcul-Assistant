@@ -40,8 +40,8 @@ internal fun FoodHomeScreen(onBack: () -> Unit, onOpen: (AppRoute) -> Unit, init
     val recipes = rememberRecipesTab(
         onOpen = onOpen, onTab = { tab = it }, onMoreFilters = { filtersSheet = true },
     )
-    val pantry = if (tab == CuisineTab.PANTRY) inventoryPageSlots(expiringInitially = false, onFindRecipe = { tab = CuisineTab.RECIPES }) else null
     val snackbars = remember { SnackbarHostState() }
+    val pantry = if (tab == CuisineTab.PANTRY) inventoryPageSlots(false, snackbars) { tab = CuisineTab.RECIPES } else null
     val shopping = if (tab == CuisineTab.SHOPPING) rememberShoppingTab(snackbars) else null
     val planning = if (tab == CuisineTab.PLANNING) rememberPlanningTab(
         onOpenRecipe = { id, servings -> onOpen(AppRoute.RecipeDetail(id, servings = servings)) }, snackbars = snackbars,
