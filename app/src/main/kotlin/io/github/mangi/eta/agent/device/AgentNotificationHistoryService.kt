@@ -34,7 +34,8 @@ class AgentNotificationHistoryService : NotificationListenerService() {
         if (isOwnCookingNotification(sbn)) return
         val snapshot = Snapshot.of(this, sbn)
         // SQLite work never runs on the listener's main thread.
-        io.execute { if (record(snapshot)) MastraNotificationSync.request(applicationContext) }
+        val urgent = MastraNotificationSync.isTimeSensitive(snapshot.packageName, snapshot.channelId)
+        io.execute { if (record(snapshot)) MastraNotificationSync.request(applicationContext, urgent = urgent) }
     }
 
     override fun onListenerConnected() {

@@ -17,6 +17,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -194,5 +195,18 @@ class MastraNotificationSyncTest {
         assertEquals(NotificationHistoryRepository.AndroidActionState.NONE, before.androidActionState)
         repository.setAndroidActionState("d", t, NotificationHistoryRepository.AndroidActionState.CONFIRMED)
         assertEquals(NotificationHistoryRepository.DecisionState.DISMISSED, repository.recent().single().state)
+    }
+
+    @Test fun onlyLeboncoinSavedSearchAlertsAreTimeSensitive() {
+        assertTrue(MastraNotificationSync.isTimeSensitive("fr.leboncoin", "mysearch"))
+        assertFalse(MastraNotificationSync.isTimeSensitive("fr.leboncoin", "messaging_with_sound"))
+        assertFalse(MastraNotificationSync.isTimeSensitive("fr.leboncoin", null))
+        assertFalse(MastraNotificationSync.isTimeSensitive("fr.vinted", "mysearch"))
+    }
+
+    @Test fun retryDelayDoublesThenStaysUnderFiveMinutes() {
+        assertEquals(listOf(30_000L, 60_000L, 120_000L, 240_000L, 300_000L, 300_000L),
+            listOf(1, 2, 3, 4, 5, 40).map(MastraNotificationSync::retryDelayMs))
+        assertEquals(30_000L, MastraNotificationSync.retryDelayMs(0))
     }
 }

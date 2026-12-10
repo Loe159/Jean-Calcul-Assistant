@@ -94,13 +94,10 @@ internal class NotificationHistoryRepository(context: Context) {
         database.writableDatabase.transaction {
             delete(HIDDEN_TABLE, "dismissed_at<?",
                 arrayOf((System.currentTimeMillis() - RETENTION_MS).toString()))
-            // An archived row remains hidden even when Android replays
-            // active notifications after the listener reconnects.
             val alreadyDismissed = query(
                 HIDDEN_TABLE, arrayOf("notification_key"), "notification_key=?",
                 arrayOf(key.take(MAX_KEY_CHARS)), null, null, null, "1",
             ).use { it.moveToFirst() }
-            if (alreadyDismissed) { needsAnalysis = false; return@transaction }
             val previous = query(TABLE, null, "notification_key=?", arrayOf(key.take(MAX_KEY_CHARS)),
                 null, null, null, "1").use { cursor ->
                 if (!cursor.moveToFirst()) null
@@ -112,6 +109,13 @@ internal class NotificationHistoryRepository(context: Context) {
                         else -> cursor.getString(i)
                     }
                 }
+            }
+            if (alreadyDismissed) {
+                // An archived row remains hidden when Android replays the same posting after the listener
+                // reconnects. A new posting under the same key is new content: apps such as Leboncoin reuse
+                // one key per saved search, and archiving one alert must not silence the next ones.
+                if (previous == null || previous["posted_at"] == postedAt) { needsAnalysis = false; return@transaction }
+                delete(HIDDEN_TABLE, "notification_key=?", arrayOf(key.take(MAX_KEY_CHARS)))
             }
             if (previous != null && previous["posted_at"] == postedAt &&
                 previous["content_fingerprint"] == fingerprint) {
