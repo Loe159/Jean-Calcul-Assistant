@@ -213,13 +213,31 @@ class NotificationHistoryRepositoryTest {
         assertEquals(listOf("n1", "n2", "n3", "silent"), entries.map { it.key })
         repository.archiveFromBrief(listOf("n2"))
         // Listener reconnect may re-post currently active notifications.
-        // A dismissed key must not silently reappear in Now Brief.
-        repository.record("n2", "com.example.chat", "Nouveau", "Autre message", null, now)
+        // A dismissed key must not silently reappear in Now Brief. The replay keeps the original post time.
+        repository.record("n2", "com.example.chat", "Nouveau", "Autre message", null, now - 10)
         assertEquals(listOf("n1", "n3", "silent"), repository.recent(100).map { it.key })
         assertEquals(listOf("n2"), repository.archived(100).map { it.key })
         assertEquals("Autre message", repository.archived(100).single().text)
         // Archiving a briefing entry doesn't change classifier counters.
         assertEquals(3, repository.recent(100).size)
+    }
+
+    @Test
+    fun `a new posting under an archived key comes back and is queued again`() {
+        val now = System.currentTimeMillis()
+        val key = "0|com.example.market|42|saved-search|10400"
+        assertTrue(repository.record(key, "com.example.market", "console", "De nouveaux résultats", null, now,
+            channelId = "mysearch", fingerprint = "same", queueForRemote = true))
+        repository.archiveFromBrief(listOf(key))
+        // Same posting replayed after a listener reconnect: stays archived, nothing to send.
+        assertFalse(repository.record(key, "com.example.market", "console", "De nouveaux résultats", null, now,
+            channelId = "mysearch", fingerprint = "same", queueForRemote = true))
+        assertTrue(repository.recent(100).isEmpty())
+        // The app posts again under the same key, with the same text: a new alert.
+        assertTrue(repository.record(key, "com.example.market", "console", "De nouveaux résultats", null, now + 60_000,
+            channelId = "mysearch", fingerprint = "same", queueForRemote = true))
+        assertEquals(listOf(key), repository.recent(100).map { it.key })
+        assertEquals(2, repository.pendingRemote(50).single().revision)
     }
 
     @Test
