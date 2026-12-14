@@ -8,6 +8,7 @@ import io.github.mangi.eta.food.Meal
 import io.github.mangi.eta.ui.preview.CouiPhonePreviews
 import io.github.mangi.eta.ui.preview.CouiPreviewTheme
 import io.github.mangi.eta.ui.preview.CouiStressPreviews
+import io.github.mangi.eta.ui.preview.previewActionOf
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 
 private object RecipeDetailPreviewData {
@@ -16,22 +17,25 @@ private object RecipeDetailPreviewData {
         card = FoodPreviewData.pasta.copy(favorite = true), activeMinutes = 15, portions = 2, basePortions = 2,
         availability = FoodPreviewData.missing, stockAsOf = "2026-11-24T17:40:00Z",
         checklist = FoodPreviewData.checklist, steps = steps, favorite = true, allergenNotice = true,
+        source = FoodPreviewData.pastaSource.toSourceUi(),
     )
     val ready = missing.copy(
         card = FoodPreviewData.omelette, availability = FoodPreviewData.ready, favorite = false,
         checklist = FoodPreviewData.checklist.copy(ingredients = FoodPreviewData.checklist.ingredients.filter {
             it.status == AvailabilityStatus.AVAILABLE
         }),
-        allergenNotice = false,
+        allergenNotice = false, source = null,
     )
     val cooking = missing.copy(cookingHere = true)
-    val actions = RecipeDetailActions({}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, {})
 }
 
 @Composable
 private fun DetailPreview(state: RecipeDetailUi, overlay: @Composable () -> Unit = {}) {
     CouiPreviewTheme {
-        RecipeDetailContent(state, RecipeDetailPreviewData.actions, remember { SnackbarHostState() }, overlay = overlay)
+        val actions = RecipeDetailActions(
+            {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, {}, onOpenSource = previewActionOf<String>("onOpenSource"),
+        )
+        RecipeDetailContent(state, actions, remember { SnackbarHostState() }, overlay = overlay)
     }
 }
 

@@ -180,6 +180,9 @@
     <string name="food_saved_on_device">Enregistrée sur l’appareil</string>
     <string name="food_saved_on_device_short">Recette locale</string>
     <string name="food_recipe_unavailable">Recette indisponible</string>
+    <string name="food_recipe_source">Source : %1$s</string>
+    <string name="food_recipe_open_source">Ouvrir la recette sur %1$s dans le navigateur</string>
+    <string name="food_recipe_source_open_failed">Impossible d’ouvrir le lien dans le navigateur</string>
     <string name="food_recipe_load_failed">Le chargement a échoué</string>
     <string name="food_recipe_empty_filters">Aucune recette ne correspond à ces filtres</string>
     <string name="food_favorite">Favori</string>

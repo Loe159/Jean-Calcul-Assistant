@@ -40,6 +40,7 @@ internal data class RecipeDetailUi(
     val steps: List<String>,
     val favorite: Boolean,
     val allergenNotice: Boolean,
+    val source: RecipeSourceUi? = null,
     /** The active cooking session is this recipe: the main action resumes it. */
     val cookingHere: Boolean = false,
     val busy: Boolean = false,
@@ -58,6 +59,7 @@ internal class RecipeDetailActions(
     val onOptions: () -> Unit,
     val onStart: () -> Unit,
     val onRetry: () -> Unit,
+    val onOpenSource: (String) -> Unit,
 )
 
 /** Portions offered on the recipe page; Mastra accepts up to 24 servings per recipe. */
@@ -80,6 +82,7 @@ internal fun RecipeDetailContent(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    state.source?.let { RecipeSourceCredit(it, actions.onOpenSource) }
                     RecipeMetrics(state)
                     if (state.error != null) CuisineMessage(
                         state.error, icon = CuisineIcons.Warning, isError = true, onRetry = actions.onRetry,
@@ -123,6 +126,22 @@ internal fun RecipeDetailContent(
             }
         }
         overlay()
+    }
+}
+
+@Composable
+private fun RecipeSourceCredit(source: RecipeSourceUi, onOpen: (String) -> Unit) {
+    val label = stringResource(R.string.food_recipe_source, source.name)
+    if (source.httpsUrl == null) {
+        FoodSupporting(label)
+    } else {
+        val description = stringResource(R.string.food_recipe_open_source, source.name)
+        TextButton(
+            label, { onOpen(source.httpsUrl) },
+            Modifier.heightIn(min = 48.dp).semantics { contentDescription = description },
+            colors = ButtonDefaults.textButtonColorsBorderless(),
+            textStyle = COUITheme.textStyles.buttonM, material = ButtonMaterial.None,
+        )
     }
 }
 

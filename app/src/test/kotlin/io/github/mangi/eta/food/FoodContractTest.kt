@@ -5,6 +5,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,6 +17,18 @@ internal fun recipeFixture(): RecipeDefinition = FoodContract.json.decodeFromStr
 
 class FoodContractTest {
     private val json = FoodContract.json
+
+    @Test
+    fun acceptsNamedAndLegacyRecipeSources() {
+        val recipe = recipeFixture()
+        assertNull(recipe.source.site)
+
+        val source = recipe.source.copy(site = "Marmiton", url = "https://www.marmiton.org/recettes/exemple")
+        assertEquals(source, json.decodeFromString<RecipeSource>(json.encodeToString(source)))
+        assertNull(json.decodeFromString<RecipeSource>(
+            """{"kind":"IMPORTED","url":null,"model":null,"parentRecipeId":null,"site":null}""",
+        ).site)
+    }
 
     @Test
     fun parsesAllContractPayloadFixtures() {

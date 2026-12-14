@@ -1,7 +1,11 @@
 package io.github.mangi.eta.ui.screens.food
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import io.github.mangi.eta.R
@@ -28,6 +32,7 @@ internal fun RecipeDetailScreen(
     onOpen: (AppRoute) -> Unit,
 ) {
     val repo = foodRuntime().repository
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbars = remember { SnackbarHostState() }
     val cache by remember(repo, recipeId) { repo.recipe(recipeId) }.collectAsState(initial = null)
@@ -145,6 +150,7 @@ internal fun RecipeDetailScreen(
         steps = recipe.steps.sortedBy { it.order }.map { it.title },
         favorite = library?.value?.favorite == true,
         allergenNotice = recipe.allergenCheck == AllergenCheck.NOT_GUARANTEED,
+        source = recipe.source.toSourceUi(),
         cookingHere = cookingHere,
         busy = busy,
         error = error?.let { stringResource(it.error.label()) },
@@ -181,6 +187,17 @@ internal fun RecipeDetailScreen(
             if (current != null && current.recipeId == recipe.id) onOpen(AppRoute.CookingSession(current.id)) else start()
         },
         onRetry = { refresh++ },
+        onOpenSource = { url ->
+            val opened = try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+                true
+            } catch (_: ActivityNotFoundException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+            if (!opened) scope.launch { snackbars.showSnackbar(context.getString(R.string.food_recipe_source_open_failed)) }
+        },
     )
 
     val overlay: @Composable () -> Unit = {

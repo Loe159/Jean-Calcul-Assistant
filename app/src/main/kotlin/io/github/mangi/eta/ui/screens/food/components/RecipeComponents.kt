@@ -135,6 +135,7 @@ internal fun RecipeCard(
         requireNotNull(recipe).title,
         stringResource(R.string.food_minutes, recipe.totalMinutes),
         portionLabel(recipe.portions),
+        recipe.sourceName?.let { stringResource(R.string.food_recipe_source, it) },
         availability?.let { availabilityText(it, compact = false) },
         if (recipe.favorite) stringResource(R.string.food_favorite) else null,
     ).filterNotNull().joinToString(" · ") else null
@@ -222,6 +223,7 @@ private fun RecipeCardDetails(recipe: RecipeCardUi, variant: RecipeCardVariant, 
     ) {
         if (large) recipe.reason?.let { Text(it, style = styles.bodyS, color = cuisineTint(colors.orange)) }
         Text(if (compact) recipe.shortTitle else recipe.title, style = if (large) styles.headlineM else styles.headlineXS)
+        recipe.sourceName?.let { FoodSupporting(it) }
         if (variant == RecipeCardVariant.R) recipe.reason?.let { FoodSupporting(it) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {

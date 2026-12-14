@@ -9,6 +9,8 @@ import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.food.*
 import io.github.mangi.eta.ui.components.ListEmptyState
+import io.github.mangi.eta.ui.preview.CouiComponentPreviews
+import io.github.mangi.eta.ui.preview.previewAction
 import io.github.mangi.eta.ui.screens.food.components.*
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
 import kotlinx.coroutines.delay
@@ -214,8 +216,15 @@ private fun RecipeResultRow(recipe: RecipeDefinition, availability: Availability
     FoodSection {
         RecipePicture(recipe.image)
         FoodHeading(recipe.title)
+        recipe.source.toSourceUi()?.let { FoodSupporting(it.name) }
         FoodSupporting(stringResource(availability.summary.category.label()))
         FoodSupporting(stringResource(R.string.food_stock_as_of, stockDate(availability.stockAsOf)))
         FoodAction(R.string.food_brief_open, onClick = onOpen)
     }
+}
+
+@CouiComponentPreviews
+@Composable
+private fun RecipeResultRowPreview() = FoodComponentPreview {
+    RecipeResultRow(FoodPreviewData.recipe, FoodPreviewData.recipeAvailability, previewAction("onOpen"))
 }
