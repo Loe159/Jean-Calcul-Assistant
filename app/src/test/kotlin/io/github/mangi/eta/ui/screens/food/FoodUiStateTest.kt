@@ -16,6 +16,37 @@ import java.time.Instant
 class FoodUiStateTest {
     private val session = FoodContract.json.decodeFromString<CookingSession>(foodFixture("cooking-session"))
 
+    @Test fun recipeSourceLabelUsesTheSiteThenTheDomainAndOmitsPersonalRecipes() {
+        val url = "https://www.marmiton.org/recettes/exemple?portions=4"
+        val source = RecipeSource(RecipeSourceKind.IMPORTED, url, null, null, site = "Marmiton")
+        assertEquals(RecipeSourceUi("Marmiton", url), source.toSourceUi())
+        assertEquals(RecipeSourceUi("marmiton.org", url), source.copy(site = null).toSourceUi())
+        assertEquals(RecipeSourceUi("marmiton.org", url), source.copy(site = "  ").toSourceUi())
+        assertNull(source.copy(site = null, url = null).toSourceUi())
+        assertNull(source.copy(kind = RecipeSourceKind.MANUAL, url = null).toSourceUi())
+        assertNull(source.copy(kind = RecipeSourceKind.GROCY, url = null).toSourceUi())
+    }
+
+    @Test fun recipeSourceLinksOnlyOpenHttpsPages() {
+        val source = RecipeSource(RecipeSourceKind.IMPORTED, "http://cuisine.example/recette", null, null)
+        assertEquals(RecipeSourceUi("cuisine.example", null), source.toSourceUi())
+        assertNull(source.copy(url = "intent://cuisine.example/recette").toSourceUi())
+        assertNull(source.copy(url = "https://").toSourceUi())
+    }
+
+    @Test fun recipeCardKeepsOptionalSourceAndIndependentImageUrl() {
+        val summary = FoodContract.decode<RecipeListResponse>(foodFixture("recipe-list")).recipes.single()
+        assertNull(summary.toCardUi().sourceName)
+
+        val sourced = summary.copy(
+            source = RecipeSource(RecipeSourceKind.IMPORTED, "https://cuisine.example/recette", null, null),
+            image = RecipeImage("https://images.example/photos/recipe.jpg"),
+        )
+        val card = sourced.toCardUi()
+        assertEquals("cuisine.example", card.sourceName)
+        assertEquals(sourced.image, card.image)
+    }
+
     @Test fun quantitiesPreviewAndAvailabilityUseSelectedPortions() {
         val recipe = recipeFixture()
         val id = "ing_courgette"

@@ -20,12 +20,17 @@ internal object FoodPreviewData {
     val ready = RecipeAvailabilityUi(RecipeAvailability.All)
     val offline = missing.copy(verification = StockVerification.OFFLINE)
 
+    val pastaSource = RecipeSource(
+        RecipeSourceKind.IMPORTED, "https://cuisine.example/recettes/pates", null, null, site = "Cuisine du marché",
+    )
+    val soupSource = pastaSource.copy(url = "https://www.cuisine.example/recettes/veloute", site = null)
+
     val pasta = RecipeCardUi("Pâtes à la tomate et au basilic", 25, 2, Difficulty.EASY,
-        shortTitle = "Pâtes tomate", type = "Plat", reason = "Prévu à 19:30")
+        shortTitle = "Pâtes tomate", type = "Plat", reason = "Prévu à 19:30", sourceName = pastaSource.toSourceUi()?.name)
     val omelette = RecipeCardUi("Omelette aux herbes", 12, 2, Difficulty.EASY,
         shortTitle = "Omelette", type = "Œufs", favorite = true)
     val soup = RecipeCardUi("Velouté de potimarron", 40, 4, Difficulty.EASY,
-        shortTitle = "Velouté", type = "Soupe", reason = "Potimarron à finir d’ici 2 jours")
+        shortTitle = "Velouté", type = "Soupe", reason = "Potimarron à finir d’ici 2 jours", sourceName = soupSource.toSourceUi()?.name)
 
     private fun ingredient(
         id: String, name: String, amount: Double?, unit: UnitCode,
@@ -61,13 +66,13 @@ internal object FoodPreviewData {
         durationSeconds = 720, temperature = null, timerSuggestion = TimerSuggestion("Sauce", 720),
         equipment = listOf(Equipment.STOVE), image = null, tips = listOf("Remue régulièrement"),
     )
-    private val recipe = RecipeDefinition(
+    val recipe = RecipeDefinition(
         id = "preview-pasta", version = 1, grocyRecipeId = null, title = pasta.title, description = "Une recette de démonstration",
         servings = 2, prepTimeMinutes = 10, cookTimeMinutes = 15, activeTimeMinutes = 15,
         difficulty = Difficulty.EASY, mealTypes = listOf(MealType.DINNER), cuisine = null,
         ingredients = ingredients.map { it.portion.ingredient }, steps = listOf(sauceStep),
         equipment = listOf(Equipment.STOVE), tags = emptyList(),
-        source = RecipeSource(RecipeSourceKind.MANUAL, null, null, null), image = null, nutritionEstimate = null,
+        source = pastaSource, image = null, nutritionEstimate = null,
         allergenCheck = AllergenCheck.NOT_GUARANTEED, createdAt = "2026-01-12T18:00:00Z", updatedAt = "2026-01-12T18:00:00Z",
     )
     val cooking = recipe.toCookingStepUi(sauceStep, 3, 2)
@@ -78,10 +83,12 @@ internal object FoodPreviewData {
         "Avant d’égoutter, prélève un petit verre d’eau de cuisson. Égoutte les pâtes.",
     )
 
+    val recipeAvailability = Availability(
+        1, recipe.id, recipe.version, recipe.servings, recipe.createdAt, recipe.createdAt,
+        ingredients.mapNotNull { it.stock }, AvailabilitySummary(4.0 / 6.0, AvailabilityCategory.FEW_PURCHASES, 2),
+    )
     val checklistFourPortions: IngredientChecklistUi = run {
-        val snapshot = Availability(1, recipe.id, recipe.version, recipe.servings, recipe.createdAt, recipe.createdAt,
-            ingredients.mapNotNull { it.stock }, AvailabilitySummary(4.0 / 6.0, AvailabilityCategory.FEW_PURCHASES, 2))
-        val scaled = snapshot.recompute(recipe, 4).items.associateBy { it.ingredientId }
+        val scaled = recipeAvailability.recompute(recipe, 4).items.associateBy { it.ingredientId }
         val rows = recipe.portions(4).map { portion -> IngredientRowUi(portion, scaled[portion.ingredient.id]) }
         IngredientChecklistUi(rows, 4, stockKnown = true)
     }

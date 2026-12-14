@@ -1,6 +1,7 @@
 package io.github.mangi.eta.ui.screens.food
 
 import io.github.mangi.eta.food.*
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.time.LocalDate
 
 internal enum class CuisineContentState { READY, LOADING, EMPTY, ERROR }
@@ -16,11 +17,22 @@ internal data class RecipeCardUi(
     val type: String? = null,
     val reason: String? = null,
     val favorite: Boolean = false,
+    val sourceName: String? = null,
 )
 
 internal fun RecipeSummary.toCardUi() = RecipeCardUi(
     title, prepTimeMinutes + cookTimeMinutes, servings, difficulty, image, favorite = favorite,
+    sourceName = source?.toSourceUi()?.name,
 )
+
+internal data class RecipeSourceUi(val name: String, val httpsUrl: String?)
+
+internal fun RecipeSource.toSourceUi(): RecipeSourceUi? {
+    val page = url?.toHttpUrlOrNull()
+    if (page == null && (kind == RecipeSourceKind.MANUAL || kind == RecipeSourceKind.GROCY)) return null
+    val name = site?.trim()?.takeIf { it.isNotEmpty() } ?: page?.host?.removePrefix("www.") ?: return null
+    return RecipeSourceUi(name, page?.takeIf { it.isHttps }?.toString())
+}
 
 internal sealed interface RecipeAvailability {
     data object All : RecipeAvailability

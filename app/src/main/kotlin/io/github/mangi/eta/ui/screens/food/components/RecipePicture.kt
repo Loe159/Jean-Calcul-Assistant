@@ -62,7 +62,7 @@ internal fun RecipePicture(
     }
 }
 
-private fun loadRecipePicture(url: String): Bitmap? {
+internal fun loadRecipePicture(url: String): Bitmap? {
     return try {
         val request = recipePictureRequest(url)
         recipeImages.newCall(request).execute().use { response ->

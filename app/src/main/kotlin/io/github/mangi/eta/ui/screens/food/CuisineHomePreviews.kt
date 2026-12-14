@@ -18,8 +18,10 @@ internal object CuisineHomePreviewData {
     )
 
     val pasta = summary("pasta", "Pâtes à la tomate et au basilic", 10, 15, favorite = true, tags = listOf("pâtes"))
+        .copy(source = FoodPreviewData.pastaSource)
     val omelette = summary("omelette", "Omelette aux herbes", 5, 7, tags = listOf("œufs"))
     val soup = summary("soup", "Velouté de potimarron", 15, 25, servings = 4, tags = listOf("soupe"))
+        .copy(source = FoodPreviewData.soupSource)
     val curry = summary("curry", "Curry de pois chiches", 10, 25, servings = 4, difficulty = Difficulty.MEDIUM)
     val salad = summary("salad", "Salade de lentilles", 15, 0)
     val gratin = summary("gratin", "Gratin de courgettes et feta", 15, 30, difficulty = Difficulty.MEDIUM)

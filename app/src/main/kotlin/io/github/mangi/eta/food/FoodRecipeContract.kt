@@ -92,6 +92,7 @@ internal data class RecipeSource(
     val url: String?,
     val model: String?,
     val parentRecipeId: String?,
+    val site: String? = null,
 )
 
 @Serializable internal enum class NutritionSource { ESTIMATE }
@@ -175,6 +176,7 @@ internal data class RecipeSummary(
     val image: RecipeImage?,
     val favorite: Boolean,
     val lastCookedAt: String? = null,
+    val source: RecipeSource? = null,
 )
 
 @Serializable
