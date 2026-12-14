@@ -1,8 +1,10 @@
 # Unattended Factory runs
 
-Planning → Building → Self-review → Review (PR) → Done. The owner tests in
-[Jean-Calcul Preview](DEV-PREVIEW.md) during Review. Their approval queues the
-merge. Agents never approve on the owner's behalf or merge.
+Planning → Building → Self-review → Test in Preview → Done. Review (PR) is
+only for pull requests opened outside this loop. In Test in Preview nobody
+works: the owner tests the build in [Jean-Calcul Preview](DEV-PREVIEW.md) and
+the merge closes the card. Their approval queues the merge. Agents never
+approve on the owner's behalf or merge.
 
 ## Every change
 
