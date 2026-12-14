@@ -138,3 +138,6 @@ merge. Agents never approve on the owner's behalf or merge.
   `DESIGN.md` directly and use the vendored audit and critique references.
   If the hub is down, record that the owner review request is pending.
   The Self-review verdict rules still apply.
+- [ ] Report a check killed for lack of memory as NOT_RUN with the reason
+  "out of memory". Retry it at most once, after the other checks have
+  finished, and never in a loop.
