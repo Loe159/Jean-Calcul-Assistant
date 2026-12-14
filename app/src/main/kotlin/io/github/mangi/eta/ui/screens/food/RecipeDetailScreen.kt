@@ -160,6 +160,7 @@ internal fun RecipeDetailScreen(
     val addedMessage = pluralStringResource(R.plurals.food_added_to_shopping, pending.size, pending.size)
     val undoLabel = stringResource(R.string.food_undo)
     val plannedMessage = stringResource(R.string.food_added_to_planning)
+    val sourceOpenFailed = stringResource(R.string.food_recipe_source_open_failed)
     val actions = RecipeDetailActions(
         onBack = onBack,
         onFavorite = { favorite -> write({ repo.updateLibrary(recipeId, UpdateRecipeLibraryRequest(favorite = favorite)) }) },
@@ -196,7 +197,7 @@ internal fun RecipeDetailScreen(
             } catch (_: SecurityException) {
                 false
             }
-            if (!opened) scope.launch { snackbars.showSnackbar(context.getString(R.string.food_recipe_source_open_failed)) }
+            if (!opened) scope.launch { snackbars.showSnackbar(sourceOpenFailed) }
         },
     )
 
