@@ -4,6 +4,13 @@ Planning → Building → Self-review → Review (PR) → Done. The owner tests 
 [Jean-Calcul Preview](DEV-PREVIEW.md) during Review. Their approval queues the
 merge. Agents never approve on the owner's behalf or merge.
 
+## Starting a run unattended
+
+An issue the owner creates with the `auto` label goes straight to Planning, and
+its plan is approved automatically. Any other issue waits in Intake until the
+owner starts it. Either way, the owner only tests the result in
+[Jean-Calcul Preview](DEV-PREVIEW.md); agents never merge.
+
 ## Every change
 
 - [ ] Run the CI-relevant checks from the repository root.
