@@ -58,6 +58,13 @@ The owner's phone check happens in Review (PR). Outside Factory, the agent
 who opens the PR publishes the merge request. The Factory host has KVM for
 [agent-driven flow checks](DEVICE.md).
 
+**Request changes in a merge review.** Nobody waits for the answer in an
+unattended run, so devhub queues it in `feedback/pending` next to the merge
+queue. The merge worker, which holds the GitHub and Factory credentials,
+comments on the PR with the owner's text and the tested commit, then returns
+the card to Building. The review itself is closed by the answer: Building
+republishes with `--merge-pr` once the fix is pushed.
+
 ## Owner and agent setup
 
 - **Minisforum.** The NixOS configuration `homelab.jcDevhub` manages the service, Tailscale Serve and the worker. HTTPS traffic goes to the main listener on `127.0.0.1:4120`. The host firewall restricts that port to tailscaled so devhub can trust its identity header. Factory connects to the token-only loopback listener on `127.0.0.1:4121`.

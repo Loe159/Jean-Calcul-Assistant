@@ -248,14 +248,27 @@ class DevhubTests(unittest.TestCase):
     def test_changes_and_choice_decline_merge(self):
         queue = self.start_merge_server()
         self.publish()
-        for verdict in ({"verdict": "changes"}, {"verdict": "choice", "choice": "A"}):
+        ids = {}
+        for verdict in ({"verdict": "changes", "comment": "Use the compact density"},
+                        {"verdict": "choice", "choice": "A"}):
             review = self.review(buildId="build-1", merge={"repository": "example/repo",
                                  "pullRequest": 84}, options=[{"id": "A", "label": "Compact"}])
+            ids[verdict["verdict"]] = review["id"]
             path = f'/api/v1/reviews/{review["id"]}/answer'
             code, answered, _ = self.request("POST", path, auth=False, headers=PHONE, body=verdict)
             self.assertEqual(code, 200)
             self.assertEqual(answered["merge"]["status"], "declined")
         self.assertEqual(list((queue / "pending").iterdir()), [])
+        # Only the requested changes are handed to the merge worker, once, with the comment and the tested commit.
+        feedback = list((queue / "feedback" / "pending").iterdir())
+        self.assertEqual([item.name for item in feedback], [f'{ids["changes"]}.json'])
+        item = json.loads(feedback[0].read_text(encoding="utf-8"))
+        self.assertEqual({key: item[key] for key in ("reviewId", "repository", "pullRequest", "comment", "answeredBy")}, {
+            "reviewId": ids["changes"], "repository": "Example/Repo", "pullRequest": 84,
+            "comment": "Use the compact density", "answeredBy": PHONE["Tailscale-User-Login"],
+        })
+        self.assertRegex(item["headSha"], r"^[0-9a-f]{40}$")
+        self.assertEqual(stat.S_IMODE(feedback[0].stat().st_mode), 0o640)
 
     def test_token_permissions_and_persistence(self):
         path = self.data / "token"

@@ -237,7 +237,7 @@ class Store:
         self.merge_queue = merge_queue
         self.merge_repos = {repo.casefold(): repo for repo in merge_repos}
         if merge_queue is not None:
-            for name in ("pending", "results"):
+            for name in ("pending", "results", "feedback/pending"):
                 try:
                     (merge_queue / name).mkdir(parents=True, exist_ok=True)
                 except OSError as error:
@@ -467,6 +467,27 @@ class Store:
             print(f"devhub: cannot queue merge {review_id}: {error}", file=sys.stderr)
             return review
 
+    def queue_feedback(self, review, login):
+        """Hand the owner's requested changes to the merge worker.
+
+        The worker holds the GitHub and Factory credentials; devhub never does. Nothing waits
+        for a `changes` answer in an unattended run (Self-review publishes without `--wait`),
+        so without this file the comment would stay in devhub and reach nobody.
+        """
+        merge, answer = review["merge"], review["answer"]
+        review_id = review["id"]
+        path = self.merge_queue / "feedback" / "pending" / f"{review_id}.json"
+        try:
+            if not path.exists():
+                atomic_json(path, {
+                    "reviewId": review_id, "repository": merge["repository"],
+                    "pullRequest": merge["pullRequest"], "headSha": merge["headSha"],
+                    "comment": answer["comment"], "answeredBy": login,
+                    "answeredAt": answer["answeredAt"],
+                }, mode=0o640)  # read by the merge worker, which runs as another user
+        except OSError as error:
+            print(f"devhub: cannot queue feedback {review_id}: {error}", file=sys.stderr)
+
     def apply_merge_result(self, result):
         if not isinstance(result, dict):
             raise ValueError("Expected a result object")
@@ -601,6 +622,8 @@ class Store:
             if updated.get("approvedBy") and self.merge_queue is not None:
                 # Waiters see the queue status with the answer once this lock is released.
                 updated = self.queue_approval(updated, event=None)
+            if kind == "answer" and verdict == "changes" and review.get("merge") and self.merge_queue is not None:
+                self.queue_feedback(updated, login)
             return self.public_review(updated)
 
 
