@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Build (unless an APK is given) and install the x86_64 emulator variant.
+#   scripts/device/install [path/to/app.apk]
+# Needs `scripts/device/up` first.
+source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
+ensure_shell "$@"
+lease_is_ours || die "no device lease for this checkout: run scripts/device/up first" 2
+apk="${1:-$root/app/build/outputs/apk/debug/app-debug.apk}"
+if [ $# -eq 0 ]; then
+  ( cd "$root" && ./gradlew -Pjeancalcul.emulator=true :app:assembleDebug )
+fi
+[ -f "$apk" ] || die "APK not found: $apk" 2
+adb -s "$JC_DEVICE_SERIAL" install -r -g "$apk"

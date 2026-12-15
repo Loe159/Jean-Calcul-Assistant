@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Stop the emulator and release the device lease. Safe to run twice.
+source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
+ensure_shell "$@"
+if lease_is_ours || [ -z "$(lease_field 1)" ]; then
+  stop_emulator
+  pid="$(lease_field 2)"
+  [ -z "$pid" ] || kill "$pid" 2>/dev/null || true
+  rm -f "$JC_DEVICE_LEASE"
+else
+  echo "scripts/device: the lease belongs to $(lease_field 1), leaving it alone" >&2
+fi
