@@ -1,4 +1,4 @@
-# Unattended Factory runs
+# Unattended Factory runs.
 
 Planning → Building → Self-review → Test in Preview → Done. Review (PR) is
 only for pull requests opened outside this loop. In Test in Preview nobody
