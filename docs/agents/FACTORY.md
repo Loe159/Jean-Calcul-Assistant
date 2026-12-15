@@ -100,6 +100,14 @@ merge. Agents never approve on the owner's behalf or merge.
 - [ ] Request changes and return the card to Building for a failing gate,
   unseen or unrendered UI, an unfixed P0/P1 without justification, or a flow
   nobody exercised. Record the failing check or missing evidence in the verdict.
+- [ ] Report `incomplete` (Result: **Verification incomplete**), never
+  `approve`, when a required check could not finish for a reason that is not
+  the change's fault: Gradle, preview rendering or impeccable killed, timed out
+  or unavailable, or a gate left NOT_RUN. Name the blocker in `details`. The
+  card stops in Intake for a person; no PR is opened and nothing reaches
+  Preview. The only NOT_RUN that still allows `approve` is a flow check
+  that `scripts/device/up` refused (exit 3 no KVM, 4 low memory, 75 lock busy):
+  say so in the PR body, since the owner's Preview test covers that flow.
 - [ ] On approval, open the PR against `main` or reuse the existing PR after
   review fixes. Run `gh pr create` only for a new PR. Publish the approved head
   from a clean worktree and omit `--wait`. Prepare the PR body in a file and
