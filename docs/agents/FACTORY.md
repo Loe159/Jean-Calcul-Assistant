@@ -11,15 +11,20 @@ approve on the owner's behalf or merge.
 - [ ] Run the CI-relevant checks from the repository root.
 
   ```sh
-  nix develop -c ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+  scripts/device/with-lock -- nix develop -c ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
   nix develop -c python3 scripts/check-product-text.py
   ```
 
-- [ ] Run one Gradle client at a time per checkout: `scripts/preview`,
-  `scripts/jc-preview` and emulator builds start Gradle too. Concurrent runs
-  time out on the configuration-cache lock and can leave a broken entry
-  (`Reusing configuration cache` then `.strings.work.bin (No such file or
-  directory)`). Rerun once with `--no-configuration-cache` before reporting FAIL.
+- [ ] Run one heavy job at a time on the whole host, not only per checkout.
+  The Factory host has 15 GB of RAM: two cards building at once, or a build
+  next to an emulator, got a run killed. Put every Gradle client behind
+  `scripts/device/with-lock --` (`./gradlew`, `scripts/preview render`,
+  `scripts/jc-preview push`). It waits up to an hour for another card, exits
+  75 on timeout (report NOT_RUN, "device lock busy") and is re-entrant.
+  Concurrent Gradle runs also time out on the configuration-cache lock and can
+  leave a broken entry (`Reusing configuration cache` then `.strings.work.bin
+  (No such file or directory)`). Rerun once with `--no-configuration-cache`
+  before reporting FAIL.
 - [ ] Narrow the checks when the diff justifies it. Record the reason and
   report each check as PASS, FAIL or NOT_RUN with the command and result.
   For changes to the preview publishing script, also run
@@ -97,6 +102,14 @@ approve on the owner's behalf or merge.
 - [ ] Request changes and return the card to Building for a failing gate,
   unseen or unrendered UI, an unfixed P0/P1 without justification, or a flow
   nobody exercised. Record the failing check or missing evidence in the verdict.
+- [ ] Report `incomplete` (Result: **Verification incomplete**), never
+  `approve`, when a required check could not finish for a reason that is not
+  the change's fault: Gradle, preview rendering or impeccable killed, timed out
+  or unavailable, or a gate left NOT_RUN. Name the blocker in `details`. The
+  card stops in Intake for a person; no PR is opened and nothing reaches
+  Preview. The only NOT_RUN that still allows `approve` is a flow check
+  that `scripts/device/up` refused (exit 3 no KVM, 4 low memory, 75 lock busy):
+  say so in the PR body, since the owner's Preview test covers that flow.
 - [ ] On approval, open the PR against `main` or reuse the existing PR after
   review fixes. Run `gh pr create` only for a new PR. Publish the approved head
   from a clean worktree and omit `--wait`. Prepare the PR body in a file and

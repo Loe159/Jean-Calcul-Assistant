@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Run a command while holding the host-wide device lock.
+#   scripts/device/with-lock [-t SECONDS] [--] COMMAND...
+# Use it around every Gradle client (assemble, tests, lint, scripts/preview,
+# scripts/jc-preview). Re-entrant: nested calls and the checkout that holds the
+# emulator lease (scripts/device/up) run straight through. Exit 75 on timeout.
+source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
+wait_s="$JC_DEVICE_WAIT"
+if [ "${1:-}" = "-t" ]; then wait_s="$2"; shift 2; fi
+[ "${1:-}" = "--" ] && shift
+[ $# -gt 0 ] || die "usage: with-lock [-t SECONDS] [--] COMMAND..." 64
+if [ -n "${JC_DEVICE_LOCK_HELD:-}" ] || lease_is_ours; then exec "$@"; fi
+init_lock
+echo "scripts/device: waiting for the device lock (up to ${wait_s}s)" >&2
+exec flock -w "$wait_s" -E 75 "$JC_DEVICE_LOCK" env JC_DEVICE_LOCK_HELD=1 "$@"
